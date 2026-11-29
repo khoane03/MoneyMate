@@ -90,6 +90,14 @@ async function audit(admin: ReturnType<typeof createClient>, actorId: string, en
   await admin.from('audit_events').insert({ actor_id: actorId, entity, entity_id: entityId, action, new_hash: hash })
 }
 
+async function readOrSeedPublicSettings(admin: ReturnType<typeof createClient>) {
+  const columns = 'notice_active,notice_title,notice_body,updated_at'
+  const { data, error } = await admin.from('app_public_settings').select(columns).eq('id', true).maybeSingle()
+  if (error) return { data: null, error }
+  if (data) return { data, error: null }
+  return await admin.from('app_public_settings').upsert({ id: true }, { onConflict: 'id' }).select(columns).single()
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get('origin') ?? ''
   if (origin && !allowedOrigins.has(origin)) return json(request, { error: 'origin_not_allowed' }, 403)
@@ -276,9 +284,9 @@ Deno.serve(async request => {
       return json(request,{id})
     }
     case 'get_public_settings': {
-      const { data, error } = await admin.from('app_public_settings').select('notice_active,notice_title,notice_body,updated_at').eq('id',true).single()
-      if (error || !data) return json(request, { error: 'settings_unavailable' }, 502)
-      return json(request,{settings:data})
+      const { data, error } = await readOrSeedPublicSettings(admin)
+      if (error || !data) return respond({ error: 'settings_unavailable', code: error?.code ?? null }, 502)
+      return respond({ settings: data })
     }
     case 'save_public_settings': {
       const input = parsePublicNoticeInput(body.settings)
@@ -286,26 +294,35 @@ Deno.serve(async request => {
       const { data: recipientsNotified, error: saveError } = await admin.rpc('save_public_notice_and_fanout', {
         p_actor_id: userData.user.id, p_active: input.active, p_title: input.title, p_body: input.body
       })
-      if (saveError) return respond({ error: 'settings_update_failed' }, 502)
-      const { data, error } = await admin.from('app_public_settings').select('notice_active,notice_title,notice_body,updated_at').eq('id',true).single()
-      if (error || !data) return respond({ error: 'settings_unavailable' }, 502)
+      if (saveError) return respond({ error: 'settings_update_failed', code: saveError.code ?? null }, 502)
+      const { data, error } = await readOrSeedPublicSettings(admin)
+      if (error || !data) return respond({ error: 'settings_unavailable', code: error?.code ?? null }, 502)
       await audit(admin,userData.user.id,'app_public_settings','00000000-0000-4000-8000-000000000000','notice_updated')
       return respond({settings:data,recipients_notified:recipientsNotified ?? 0})
     }
     case 'list_api_logs': {
       const page = parseUserPage(body.page ?? 1)
       if (!page) return json(request, { error: 'invalid_api_log_page' }, 400)
-      const perPage = 30
+      const perPage = 100
       let query = admin
         .from('api_request_logs')
         .select('id,created_at,user_id,method,url,ip_address,status_code,duration_ms,request_headers,query_params,request_body,response_body,user_agent,source', { count: 'exact' })
       if (typeof body.method === 'string' && body.method && body.method !== 'ALL') {
         query = query.eq('method', body.method.toUpperCase())
       }
+      if (typeof body.source === 'string' && body.source && body.source !== 'all') {
+        query = query.eq('source', body.source)
+      }
       if (typeof body.status_group === 'string' && body.status_group !== 'all') {
         if (body.status_group === '2xx') query = query.gte('status_code', 200).lt('status_code', 300)
         else if (body.status_group === '4xx') query = query.gte('status_code', 400).lt('status_code', 500)
         else if (body.status_group === '5xx') query = query.gte('status_code', 500)
+      }
+      if (typeof body.date_from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date_from)) {
+        query = query.gte('created_at', `${body.date_from}T00:00:00+07:00`)
+      }
+      if (typeof body.date_to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date_to)) {
+        query = query.lte('created_at', `${body.date_to}T23:59:59.999+07:00`)
       }
       if (typeof body.search === 'string' && body.search.trim()) {
         const term = body.search.trim().replace(/[%_]/g, '')

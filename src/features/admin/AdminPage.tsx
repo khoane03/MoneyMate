@@ -1,5 +1,5 @@
-import { Button as CommonButton, Input as CommonInput, Dropdown as CommonDropdown, Textarea as CommonTextarea } from '../../shared/ui/Controls'
-import { useCallback, useEffect, useState } from 'react'
+import { Button as CommonButton, Checkbox, Input as CommonInput, Dropdown as CommonDropdown, Textarea as CommonTextarea } from '../../shared/ui/Controls'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Bell,
@@ -25,6 +25,9 @@ import {
   ShieldAlert,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Layers,
   Terminal,
   X
 } from 'lucide-react'
@@ -112,6 +115,8 @@ function friendlyAdminError(error: unknown) {
   if (code === 'invalid_locked_user_cursor') return 'Danh sách tài khoản bị khóa đã thay đổi. Hãy tải lại để làm mới.'
   if (code === 'function_not_found' || code.includes('not found') || code.includes('Failed to send a request')) return 'Edge Function admin chưa được triển khai hoặc chưa cấu hình đúng.'
   if (code === 'invalid_public_notice') return 'Thông báo đang bật cần có tiêu đề và nội dung; tiêu đề tối đa 100 ký tự, nội dung tối đa 500 ký tự.'
+  if (code === 'settings_unavailable') return 'Chưa tải được cấu hình thông báo hệ thống. Kiểm tra bảng app_public_settings và các migration quản trị.'
+  if (code === 'settings_update_failed') return 'Không lưu được thông báo hệ thống. Kiểm tra migration 202611070007_admin_notice_notifications.'
   if (code === 'admin_function_not_configured') return 'Thiếu cấu hình máy chủ cho Edge Function admin.'
   if (code === 'api_logs_unavailable') return 'Chưa tải được nhật ký API. Kiểm tra migration 202611290004_api_request_logs.'
   if (code === 'unknown_admin_action') return 'Edge Function admin trên Supabase chưa được deploy bản mới nhất.'
@@ -151,8 +156,13 @@ export function AdminPage() {
   const [apiLogsTotal, setApiLogsTotal] = useState(0)
   const [hasMoreApiLogs, setHasMoreApiLogs] = useState(false)
   const [apiMethodFilter, setApiMethodFilter] = useState('ALL')
+  const [apiSourceFilter, setApiSourceFilter] = useState('all')
   const [apiStatusFilter, setApiStatusFilter] = useState('all')
+  const [apiDateFrom, setApiDateFrom] = useState('')
+  const [apiDateTo, setApiDateTo] = useState('')
   const [apiSearch, setApiSearch] = useState('')
+  const [groupSimilarApis, setGroupSimilarApis] = useState(true)
+  const [expandedApiGroups, setExpandedApiGroups] = useState<Record<string, boolean>>({})
   const [selectedApiLog, setSelectedApiLog] = useState<ApiLogRecord | null>(null)
 
   const refreshUsers = useCallback(async (page: number) => {
@@ -184,18 +194,58 @@ export function AdminPage() {
     const result = await callAdmin<{ settings: PublicSettings }>('get_public_settings')
     setSettings(result.settings ?? emptySettings)
   }, [])
-  const refreshApiLogs = useCallback(async (page = 1, method = apiMethodFilter, statusGroup = apiStatusFilter, search = apiSearch) => {
+  const refreshApiLogs = useCallback(async (
+    page = 1,
+    method = apiMethodFilter,
+    source = apiSourceFilter,
+    statusGroup = apiStatusFilter,
+    dateFrom = apiDateFrom,
+    dateTo = apiDateTo,
+    search = apiSearch,
+  ) => {
     const result = await callAdmin<{ logs: ApiLogRecord[]; page: number; total: number; has_more: boolean }>('list_api_logs', {
       page,
       method,
+      source,
       status_group: statusGroup,
+      date_from: dateFrom || undefined,
+      date_to: dateTo || undefined,
       search,
     })
     setApiLogs(result.logs ?? [])
     setApiLogsPage(page)
     setApiLogsTotal(result.total ?? 0)
     setHasMoreApiLogs(Boolean(result.has_more))
-  }, [apiMethodFilter, apiStatusFilter, apiSearch])
+  }, [apiMethodFilter, apiSourceFilter, apiStatusFilter, apiDateFrom, apiDateTo, apiSearch])
+
+  const groupedApiLogs = useMemo(() => {
+    const groups = new Map<string, {
+      key: string
+      method: string
+      baseUrl: string
+      source: string
+      items: ApiLogRecord[]
+      latest: ApiLogRecord
+    }>()
+    for (const log of apiLogs) {
+      const baseUrl = log.url.split('?')[0] || log.url
+      const key = `${log.method}|${baseUrl}`
+      const existing = groups.get(key)
+      if (existing) {
+        existing.items.push(log)
+      } else {
+        groups.set(key, {
+          key,
+          method: log.method,
+          baseUrl,
+          source: log.source,
+          items: [log],
+          latest: log,
+        })
+      }
+    }
+    return [...groups.values()]
+  }, [apiLogs])
 
   useEffect(() => {
     let mounted = true
@@ -557,11 +607,11 @@ export function AdminPage() {
       )}
 
       {/* Main Feature Tabs */}
-      <nav className="flex p-1 bg-surface-raised border border-border rounded-2xl gap-1" aria-label="Các mục quản trị">
+      <nav className="flex p-1 bg-surface-raised border border-border rounded-2xl gap-1 overflow-x-auto" aria-label="Các mục quản trị">
         <button
           type="button"
           onClick={() => setTab('users')}
-          className={`flex-1 py-2.5 sm:py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 min-w-[96px] py-2 sm:py-3 px-2.5 sm:px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
             tab === 'users'
               ? 'bg-accent text-white shadow-xs'
               : 'text-text hover:bg-surface'
@@ -1286,58 +1336,104 @@ export function AdminPage() {
             onSubmit={event => {
               event.preventDefault()
               setDataLoading(true)
-              void refreshApiLogs(1, apiMethodFilter, apiStatusFilter, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
+              void refreshApiLogs(1, apiMethodFilter, apiSourceFilter, apiStatusFilter, apiDateFrom, apiDateTo, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
             }}
-            className="grid grid-cols-1 sm:grid-cols-12 gap-3"
+            className="space-y-3"
           >
-            <div className="sm:col-span-5">
-              <CommonInput
-                value={apiSearch}
-                onChange={event => setApiSearch(event.target.value)}
-                placeholder="Tìm theo URL hoặc IP..."
-                aria-label="Tìm theo URL hoặc IP"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="sm:col-span-4">
+                <CommonInput
+                  value={apiSearch}
+                  onChange={event => setApiSearch(event.target.value)}
+                  placeholder="Tìm theo URL hoặc IP..."
+                  aria-label="Tìm theo URL hoặc IP"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <CommonDropdown
+                  aria-label="Lọc theo nguồn API"
+                  value={apiSourceFilter}
+                  onChange={event => {
+                    const next = event.target.value
+                    setApiSourceFilter(next)
+                    setDataLoading(true)
+                    void refreshApiLogs(1, apiMethodFilter, next, apiStatusFilter, apiDateFrom, apiDateTo, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
+                  }}
+                >
+                  <option value="all">Tất cả nguồn</option>
+                  <option value="client_api">Client API (REST / RPC)</option>
+                  <option value="edge_function">Edge Function</option>
+                  <option value="webhook">Webhook ngân hàng</option>
+                </CommonDropdown>
+              </div>
+              <div className="sm:col-span-2">
+                <CommonDropdown
+                  aria-label="Lọc theo Method"
+                  value={apiMethodFilter}
+                  onChange={event => {
+                    const next = event.target.value
+                    setApiMethodFilter(next)
+                    setDataLoading(true)
+                    void refreshApiLogs(1, next, apiSourceFilter, apiStatusFilter, apiDateFrom, apiDateTo, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
+                  }}
+                >
+                  <option value="ALL">Method</option>
+                  <option value="POST">POST</option>
+                  <option value="GET">GET</option>
+                  <option value="PUT">PUT</option>
+                  <option value="PATCH">PATCH</option>
+                  <option value="DELETE">DELETE</option>
+                </CommonDropdown>
+              </div>
+              <div className="sm:col-span-3">
+                <CommonDropdown
+                  aria-label="Lọc theo Status"
+                  value={apiStatusFilter}
+                  onChange={event => {
+                    const next = event.target.value
+                    setApiStatusFilter(next)
+                    setDataLoading(true)
+                    void refreshApiLogs(1, apiMethodFilter, apiSourceFilter, next, apiDateFrom, apiDateTo, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
+                  }}
+                >
+                  <option value="all">Mọi Status</option>
+                  <option value="2xx">2xx Thành công</option>
+                  <option value="4xx">4xx Lỗi client</option>
+                  <option value="5xx">5xx Lỗi server</option>
+                </CommonDropdown>
+              </div>
             </div>
-            <div className="sm:col-span-3">
-              <CommonDropdown
-                aria-label="Lọc theo Method"
-                value={apiMethodFilter}
-                onChange={event => {
-                  const next = event.target.value
-                  setApiMethodFilter(next)
-                  setDataLoading(true)
-                  void refreshApiLogs(1, next, apiStatusFilter, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
-                }}
-              >
-                <option value="ALL">Tất cả Method</option>
-                <option value="POST">POST</option>
-                <option value="GET">GET</option>
-                <option value="PUT">PUT</option>
-                <option value="PATCH">PATCH</option>
-                <option value="DELETE">DELETE</option>
-              </CommonDropdown>
-            </div>
-            <div className="sm:col-span-2">
-              <CommonDropdown
-                aria-label="Lọc theo Status"
-                value={apiStatusFilter}
-                onChange={event => {
-                  const next = event.target.value
-                  setApiStatusFilter(next)
-                  setDataLoading(true)
-                  void refreshApiLogs(1, apiMethodFilter, next, apiSearch).catch(cause => setError(friendlyAdminError(cause))).finally(() => setDataLoading(false))
-                }}
-              >
-                <option value="all">Mọi Status</option>
-                <option value="2xx">2xx Thành công</option>
-                <option value="4xx">4xx Lỗi client</option>
-                <option value="5xx">5xx Lỗi server</option>
-              </CommonDropdown>
-            </div>
-            <div className="sm:col-span-2">
-              <CommonButton type="submit" variant="primary" className="w-full" disabled={dataLoading}>
-                Lọc
-              </CommonButton>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+              <div className="sm:col-span-3">
+                <CommonInput
+                  type="date"
+                  value={apiDateFrom}
+                  aria-label="Từ ngày"
+                  onChange={event => setApiDateFrom(event.target.value)}
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <CommonInput
+                  type="date"
+                  value={apiDateTo}
+                  aria-label="Đến ngày"
+                  onChange={event => setApiDateTo(event.target.value)}
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <Checkbox
+                  checked={groupSimilarApis}
+                  onChange={event => setGroupSimilarApis(event.target.checked)}
+                  label="Gộp các API giống nhau"
+                  className="!p-2.5"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <CommonButton type="submit" variant="primary" className="w-full" disabled={dataLoading}>
+                  Lọc
+                </CommonButton>
+              </div>
             </div>
           </form>
 
@@ -1346,7 +1442,85 @@ export function AdminPage() {
             <div className="text-center py-12 px-4 rounded-2xl border border-dashed border-border bg-surface-raised/40 space-y-2">
               <Terminal size={28} className="mx-auto text-muted" />
               <p className="text-sm font-semibold text-text">Chưa có nhật ký API nào phù hợp</p>
-              <p className="text-xs text-muted">Các request gọi tới Edge Function sẽ tự động được ghi lại tại đây.</p>
+              <p className="text-xs text-muted">Các request gọi tới hệ thống sẽ tự động được ghi lại tại đây.</p>
+            </div>
+          ) : groupSimilarApis ? (
+            <div className="space-y-2.5">
+              {groupedApiLogs.map(group => {
+                const isOpen = Boolean(expandedApiGroups[group.key])
+                const statusTone =
+                  group.latest.status_code >= 500
+                    ? 'bg-rose-500/15 text-rose-500'
+                    : group.latest.status_code >= 400
+                      ? 'bg-amber-500/15 text-amber-500'
+                      : 'bg-emerald-500/15 text-emerald-500'
+                return (
+                  <div key={group.key} className="rounded-2xl border border-border bg-surface-raised/50 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedApiGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                      className="w-full p-3.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-surface-raised transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="font-mono font-bold text-xs text-accent shrink-0">{group.method}</span>
+                        <span className={`px-2 py-0.5 rounded-full font-mono font-bold text-[11px] shrink-0 ${statusTone}`}>
+                          {group.latest.status_code}
+                        </span>
+                        <span className="font-mono text-xs text-text truncate" title={group.baseUrl}>
+                          {group.baseUrl}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-xs">
+                        <span className="px-2 py-0.5 rounded-full bg-accent/15 text-accent font-bold text-[11px] inline-flex items-center gap-1">
+                          <Layers size={12} /> ×{group.items.length}
+                        </span>
+                        <span className="text-muted text-[11px] hidden sm:inline">
+                          {formatDateTime(group.latest.created_at)}
+                        </span>
+                        {isOpen ? <ChevronUp size={16} className="text-muted" /> : <ChevronDown size={16} className="text-muted" />}
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="border-t border-border/70 divide-y divide-border/50 bg-surface">
+                        {group.items.map(log => {
+                          const itemTone =
+                            log.status_code >= 500
+                              ? 'bg-rose-500/15 text-rose-500'
+                              : log.status_code >= 400
+                                ? 'bg-amber-500/15 text-amber-500'
+                                : 'bg-emerald-500/15 text-emerald-500'
+                          return (
+                            <div
+                              key={log.id}
+                              onClick={() => setSelectedApiLog(log)}
+                              className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-surface-raised/70 cursor-pointer transition-colors"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span className={`px-2 py-0.5 rounded-full font-mono font-bold text-[10px] shrink-0 ${itemTone}`}>
+                                  {log.status_code}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-surface-raised border border-border text-[10px] text-muted shrink-0">
+                                  {log.source}
+                                </span>
+                                <span className="font-mono text-[11px] text-text truncate" title={log.url}>
+                                  {log.url}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-3 text-[11px] text-muted shrink-0">
+                                <span className="font-mono">{log.ip_address || '—'}</span>
+                                <span>{formatDateTime(log.created_at)}</span>
+                                {typeof log.duration_ms === 'number' && <span>{log.duration_ms}ms</span>}
+                                <span className="text-accent font-semibold">Xem</span>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-border">
@@ -1355,6 +1529,7 @@ export function AdminPage() {
                   <tr>
                     <th className="py-3 px-3">Method</th>
                     <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Nguồn</th>
                     <th className="py-3 px-3">URL</th>
                     <th className="py-3 px-3">IP</th>
                     <th className="py-3 px-3">Thời gian</th>
@@ -1381,7 +1556,8 @@ export function AdminPage() {
                             {log.status_code}
                           </span>
                         </td>
-                        <td className="py-3 px-3 font-mono text-text max-w-[260px] truncate" title={log.url}>
+                        <td className="py-3 px-3 text-muted whitespace-nowrap">{log.source}</td>
+                        <td className="py-3 px-3 font-mono text-text max-w-[240px] truncate" title={log.url}>
                           {log.url}
                         </td>
                         <td className="py-3 px-3 font-mono text-muted whitespace-nowrap">{log.ip_address || '—'}</td>
@@ -1393,7 +1569,7 @@ export function AdminPage() {
                           <CommonButton
                             type="button"
                             variant="secondary"
-                            className="!min-h-[32px] !px-2.5 !py-1 text-xs"
+                            className="!min-h-[30px] !px-2.5 !py-1 text-xs"
                             onClick={event => {
                               event.stopPropagation()
                               setSelectedApiLog(log)

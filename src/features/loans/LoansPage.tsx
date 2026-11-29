@@ -186,7 +186,7 @@ export function LoansPage() {
           <span className="text-xs font-bold text-accent block">
             {loans.filter(item => item.remaining !== null && item.remaining > 0n).length} khoản còn dư nợ
           </span>
-          <small className="text-[11px] text-muted block">Khoản vay cũ không làm tăng số dư ví.</small>
+          <small className="text-[11px] text-muted block">Các khoản trả nợ được tính vào tổng chi tiêu.</small>
         </div>
       </section>
 
@@ -303,12 +303,6 @@ export function LoansPage() {
                       </div>
                       <b className="text-base font-bold text-text tabular-nums">{formatVnd(loan.amount_bigint)}</b>
                     </header>
-
-                    {!loan.affects_wallet && (
-                      <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-muted/15 text-muted">
-                        Khoản vay cũ · Không cộng vào ví
-                      </span>
-                    )}
 
                     <div className="grid grid-cols-3 gap-2 text-xs">
                       <div><span className="text-muted block text-[11px]">Đã vay</span><strong className="tabular-nums font-semibold text-text">{formatVnd(loan.amount_bigint)}</strong></div>

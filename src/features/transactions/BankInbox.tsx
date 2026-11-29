@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDownLeft,
@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Layers,
   Pencil,
   Sparkles,
   Trash2,
@@ -18,6 +19,7 @@ import { formatVnd, normalizeVndInput, parseVnd } from '../../shared/lib/money'
 import { formatDateTime } from '../../shared/lib/dateFormat'
 import { createUuid } from '../../shared/lib/uuid'
 import { supabase } from '../../shared/lib/supabase'
+import { showToast } from '../../shared/ui/toast'
 
 export type InboundBankTransaction = {
   id: string
@@ -54,6 +56,9 @@ export function BankInbox({
 }: BankInboxProps) {
   const [expanded, setExpanded] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const [editItem, setEditItem] = useState<InboundBankTransaction | null>(null)
 
@@ -63,7 +68,127 @@ export function BankInbox({
   const [editDescription, setEditDescription] = useState('')
   const [editDate, setEditDate] = useState('')
 
-  const pendingItems = items.filter(item => item.status === 'pending')
+  const pendingItems = useMemo(() => items.filter(item => item.status === 'pending'), [items])
+
+  const groupedPending = useMemo(() => {
+    const groups = new Map<string, {
+      key: string
+      kind: 'income' | 'expense'
+      bankCode: string | null
+      accountHint: string | null
+      description: string
+      totalAmount: bigint
+      items: InboundBankTransaction[]
+    }>()
+    for (const item of pendingItems) {
+      const normDesc = item.description.trim().toLowerCase().replace(/\s+/g, ' ')
+      const key = `${item.kind}|${item.bank_code ?? ''}|${item.account_number_hint ?? ''}|${normDesc}`
+      const existing = groups.get(key)
+      if (existing) {
+        existing.items.push(item)
+        existing.totalAmount += BigInt(item.amount_bigint)
+      } else {
+        groups.set(key, {
+          key,
+          kind: item.kind,
+          bankCode: item.bank_code,
+          accountHint: item.account_number_hint,
+          description: item.description,
+          totalAmount: BigInt(item.amount_bigint),
+          items: [item],
+        })
+      }
+    }
+    return [...groups.values()]
+  }, [pendingItems])
+
+  function toggleSelect(id: string) {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function toggleSelectGroup(groupItems: InboundBankTransaction[]) {
+    const allSelected = groupItems.every(i => selectedIds.has(i.id))
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      for (const item of groupItems) {
+        if (allSelected) next.delete(item.id)
+        else next.add(item.id)
+      }
+      return next
+    })
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.size === pendingItems.length) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(pendingItems.map(i => i.id)))
+    }
+  }
+
+  async function handleBulkApprove() {
+    if (!supabase || selectedIds.size === 0) return
+    const targets = pendingItems.filter(i => selectedIds.has(i.id))
+    setBulkBusy(true)
+    setError('')
+    let okCount = 0
+    try {
+      for (const item of targets) {
+        const accountingDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(item.occurred_at))
+        const { error: rpcError } = await supabase.rpc('approve_inbound_bank_transaction', {
+          p_inbound_id: item.id,
+          p_wallet_id: null,
+          p_category_id: item.suggested_category_id || null,
+          p_accounting_date: accountingDate,
+          p_amount_bigint: BigInt(item.amount_bigint),
+          p_note: item.description,
+          p_idempotency_key: createUuid(),
+        })
+        if (rpcError) throw new Error(rpcError.message)
+        okCount += 1
+      }
+      setSelectedIds(new Set())
+      window.dispatchEvent(new Event('moneymate:financial-change'))
+      showToast(`Đã duyệt ${okCount} giao dịch biến động.`, 'success')
+      onApproved?.()
+      onRefresh?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không duyệt hết được các giao dịch đã chọn.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  async function handleBulkReject() {
+    if (!supabase || selectedIds.size === 0) return
+    const targets = pendingItems.filter(i => selectedIds.has(i.id))
+    setBulkBusy(true)
+    setError('')
+    let okCount = 0
+    try {
+      for (const item of targets) {
+        const { error: rpcError } = await supabase.rpc('reject_inbound_bank_transaction', {
+          p_inbound_id: item.id,
+          p_reason: 'Người dùng xóa hàng loạt',
+        })
+        if (rpcError) throw new Error(rpcError.message)
+        okCount += 1
+      }
+      setSelectedIds(new Set())
+      showToast(`Đã xóa ${okCount} giao dịch khỏi hộp thư.`, 'success')
+      onRejected?.()
+      onRefresh?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không xóa hết được các giao dịch đã chọn.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
 
   if (pendingItems.length === 0) {
     return (
@@ -213,7 +338,7 @@ export function BankInbox({
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-muted">
-              Nhận tự động từ iPhone. Duyệt để ghi vào ví của bạn.
+              Nhận tự động từ ngân hàng. Có thể chọn 1 hoặc nhiều để duyệt / xóa.
             </p>
           </div>
         </div>
@@ -235,103 +360,290 @@ export function BankInbox({
         </div>
       )}
 
-      {/* List of Pending Inbound Items */}
+      {/* List of Pending Inbound Items (Grouped + Multi-select) */}
       {expanded && (
         <div className="space-y-3 pt-1">
-          {pendingItems.map(item => {
-            const isBusy = busyId === item.id
-            const matchedCategory = categories.find(c => c.id === item.suggested_category_id)
+          {/* Bulk selection bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:px-3.5 rounded-2xl bg-surface-raised border border-border/70 text-xs">
+            <label className="inline-flex items-center gap-2 font-semibold text-text cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={pendingItems.length > 0 && selectedIds.size === pendingItems.length}
+                onChange={toggleSelectAll}
+                className="h-4 w-4 rounded border-border accent-accent cursor-pointer"
+              />
+              <span>
+                {selectedIds.size > 0
+                  ? `Đã chọn ${selectedIds.size}/${pendingItems.length}`
+                  : `Chọn tất cả (${pendingItems.length})`}
+              </span>
+            </label>
+
+            {selectedIds.size > 0 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkReject()}
+                  className="!min-h-[34px] !px-2.5 !py-1 text-xs !text-rose-500"
+                >
+                  <Trash2 size={13} />
+                  <span>Xóa ({selectedIds.size})</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkApprove()}
+                  className="!min-h-[34px] !px-3 !py-1 text-xs"
+                >
+                  <Check size={13} />
+                  <span>{bulkBusy ? 'Đang duyệt…' : `Duyệt (${selectedIds.size})`}</span>
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {groupedPending.map(group => {
+            const firstItem = group.items[0]
+            if (group.items.length === 1 && firstItem) {
+              const item = firstItem
+              const isBusy = busyId === item.id || bulkBusy
+              const matchedCategory = categories.find(c => c.id === item.suggested_category_id)
+              const isChecked = selectedIds.has(item.id)
+
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-surface-raised border rounded-2xl p-3 sm:p-4 space-y-3 transition-all ${
+                    isChecked ? 'border-accent ring-1 ring-accent/30' : 'border-border/80 hover:border-accent/40'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`Chọn giao dịch ${item.description}`}
+                        className="mt-2.5 h-4 w-4 shrink-0 rounded border-border accent-accent cursor-pointer"
+                      />
+                      <span
+                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          item.kind === 'income'
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {item.kind === 'income' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
+                      </span>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {item.bank_code && (
+                            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-surface border border-border text-muted">
+                              {item.bank_code} {item.account_number_hint ? `• ${item.account_number_hint}` : ''}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-muted flex items-center gap-1">
+                            <Clock size={12} /> {formatDateTime(item.occurred_at)}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm font-semibold text-text mt-1 break-words">
+                          {item.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <strong
+                      className={`text-sm sm:text-lg font-black shrink-0 tabular-nums ${
+                        item.kind === 'income' ? 'text-emerald-500' : 'text-rose-500'
+                      }`}
+                    >
+                      {item.kind === 'income' ? '+' : '-'}{formatVnd(item.amount_bigint)}
+                    </strong>
+                  </div>
+
+                  {/* Suggestions & Action Buttons */}
+                  <div className="pt-2 border-t border-border/60 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-muted flex-wrap">
+                      {matchedCategory && (
+                        <span className="inline-flex items-center gap-1 bg-surface px-2 py-1 rounded-lg border border-border">
+                          {matchedCategory.name}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={isBusy}
+                        onClick={() => handleReject(item)}
+                        className="!min-h-[34px] text-xs !px-2.5 !py-1 !text-muted hover:!text-rose-500"
+                        title="Xóa giao dịch này"
+                      >
+                        <Trash2 size={14} />
+                        <span className="hidden sm:inline">Xóa</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={isBusy}
+                        onClick={() => openEditModal(item)}
+                        className="!min-h-[34px] text-xs !px-2.5 !py-1"
+                        title="Chỉnh sửa trước khi duyệt"
+                      >
+                        <Pencil size={14} />
+                        <span className="hidden sm:inline">Sửa</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={isBusy}
+                        onClick={() => handleQuickApprove(item)}
+                        className="!min-h-[34px] text-xs !px-3 !py-1 shadow-xs"
+                      >
+                        <Check size={14} />
+                        <span>{isBusy ? 'Đang duyệt…' : 'Duyệt'}</span>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )
+            }
+
+            const isGroupExpanded = Boolean(expandedGroups[group.key])
+            const allGroupSelected = group.items.every(i => selectedIds.has(i.id))
+            const someGroupSelected = !allGroupSelected && group.items.some(i => selectedIds.has(i.id))
 
             return (
               <div
-                key={item.id}
-                className="bg-surface-raised border border-border/80 rounded-2xl p-3.5 sm:p-4 space-y-3 transition-all hover:border-accent/40"
+                key={group.key}
+                className={`bg-surface-raised border rounded-2xl p-3 sm:p-4 space-y-2.5 transition-all ${
+                  allGroupSelected ? 'border-accent ring-1 ring-accent/30' : 'border-border/80'
+                }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={allGroupSelected}
+                      ref={el => { if (el) el.indeterminate = someGroupSelected }}
+                      onChange={() => toggleSelectGroup(group.items)}
+                      aria-label={`Chọn nhóm ${group.description}`}
+                      className="mt-2.5 h-4 w-4 shrink-0 rounded border-border accent-accent cursor-pointer"
+                    />
                     <span
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        item.kind === 'income'
+                      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                        group.kind === 'income'
                           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                           : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {item.kind === 'income' ? <ArrowDownLeft size={20} /> : <ArrowUpRight size={20} />}
+                      <Layers size={18} />
                     </span>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {item.bank_code && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {group.bankCode && (
                           <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-surface border border-border text-muted">
-                            {item.bank_code} {item.account_number_hint ? `• ${item.account_number_hint}` : ''}
+                            {group.bankCode} {group.accountHint ? `• ${group.accountHint}` : ''}
                           </span>
                         )}
-                        <span className="text-[11px] text-muted flex items-center gap-1">
-                          <Clock size={12} /> {formatDateTime(item.occurred_at)}
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent/15 text-accent">
+                          ×{group.items.length} khoản giống nhau
                         </span>
                       </div>
                       <p className="text-xs sm:text-sm font-semibold text-text mt-1 break-words">
-                        {item.description}
+                        {group.description}
                       </p>
                     </div>
                   </div>
 
-                  <strong
-                    className={`text-base sm:text-lg font-black shrink-0 ${
-                      item.kind === 'income' ? 'text-emerald-500' : 'text-rose-500'
-                    }`}
-                  >
-                    {item.kind === 'income' ? '+' : '-'}{formatVnd(item.amount_bigint)}
-                  </strong>
-                </div>
-
-                {/* Suggestions & Action Buttons */}
-                <div className="pt-2 border-t border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2 text-xs text-muted flex-wrap">
-                    {matchedCategory && (
-                      <span className="inline-flex items-center gap-1 bg-surface px-2 py-1 rounded-lg border border-border">
-                        {matchedCategory.name}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 self-end sm:self-center">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={isBusy}
-                      onClick={() => handleReject(item)}
-                      className="!min-h-[36px] text-xs px-2.5 !text-muted hover:!text-rose-500"
-                      title="Bỏ qua giao dịch này"
+                  <div className="text-right shrink-0">
+                    <strong
+                      className={`text-sm sm:text-lg font-black block tabular-nums ${
+                        group.kind === 'income' ? 'text-emerald-500' : 'text-rose-500'
+                      }`}
                     >
-                      <Trash2 size={14} />
-                      <span className="hidden sm:inline">Bỏ qua</span>
-                    </Button>
-
-                    <Button
+                      {group.kind === 'income' ? '+' : '-'}{formatVnd(group.totalAmount.toString())}
+                    </strong>
+                    <button
                       type="button"
-                      variant="secondary"
-                      disabled={isBusy}
-                      onClick={() => openEditModal(item)}
-                      className="!min-h-[36px] text-xs px-2.5"
-                      title="Chỉnh sửa trước khi duyệt"
+                      onClick={() => setExpandedGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline mt-0.5 cursor-pointer"
                     >
-                      <Pencil size={14} />
-                      <span className="hidden sm:inline">Sửa</span>
-                    </Button>
-
-                    <Button
-                      type="button"
-                      variant="primary"
-                      disabled={isBusy}
-                      onClick={() => handleQuickApprove(item)}
-                      className="!min-h-[36px] text-xs px-3 shadow-xs"
-                    >
-                      <Check size={14} />
-                      <span>{isBusy ? 'Đang duyệt…' : 'Duyệt'}</span>
-                    </Button>
+                      <span>{isGroupExpanded ? 'Thu gọn' : 'Mở chi tiết'}</span>
+                      {isGroupExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    </button>
                   </div>
                 </div>
+
+                {isGroupExpanded && (
+                  <div className="pt-2 border-t border-border/60 space-y-2 pl-2 sm:pl-6">
+                    {group.items.map(item => {
+                      const isBusy = busyId === item.id || bulkBusy
+                      const isChecked = selectedIds.has(item.id)
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-surface border border-border/70 text-xs"
+                        >
+                          <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelect(item.id)}
+                              className="h-4 w-4 shrink-0 rounded border-border accent-accent cursor-pointer"
+                            />
+                            <span className="text-muted flex items-center gap-1">
+                              <Clock size={12} /> {formatDateTime(item.occurred_at)}
+                            </span>
+                          </label>
+                          <div className="flex items-center gap-2 ml-auto">
+                            <strong className={`tabular-nums font-bold ${item.kind === 'income' ? 'text-emerald-500' : 'text-rose-500'}`}>
+                              {item.kind === 'income' ? '+' : '-'}{formatVnd(item.amount_bigint)}
+                            </strong>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={isBusy}
+                              onClick={() => handleReject(item)}
+                              className="!min-h-[30px] !px-2 !py-1 text-[11px] !text-muted hover:!text-rose-500"
+                              title="Xóa"
+                            >
+                              <Trash2 size={13} />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={isBusy}
+                              onClick={() => openEditModal(item)}
+                              className="!min-h-[30px] !px-2 !py-1 text-[11px]"
+                              title="Sửa"
+                            >
+                              <Pencil size={13} />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              disabled={isBusy}
+                              onClick={() => handleQuickApprove(item)}
+                              className="!min-h-[30px] !px-2.5 !py-1 text-[11px]"
+                            >
+                              <Check size={13} />
+                              <span>Duyệt</span>
+                            </Button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )
           })}

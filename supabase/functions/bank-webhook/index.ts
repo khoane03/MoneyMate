@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4'
+import { logEdgeApiCall } from '../_shared/apiLogger.ts'
 
 function normalizeVndText(value: string): string {
   const digitsOnly = value.replace(/[^0-9]/g, '')
@@ -192,6 +193,7 @@ function json(data: unknown, status = 200) {
 }
 
 Deno.serve(async request => {
+  const startedAt = Date.now()
   if (request.method === 'OPTIONS') {
     return new Response('ok', {
       headers: {
@@ -331,7 +333,7 @@ Deno.serve(async request => {
 
     console.log('bank-webhook: successfully ingested transaction:', result?.id)
 
-    return json({
+    const successPayload = {
       success: true,
       inbound_id: result?.id,
       duplicated: Boolean(result?.duplicated),
@@ -344,7 +346,16 @@ Deno.serve(async request => {
         account_hint: parsed.accountNumberHint,
         occurred_at: parsed.occurredAt
       }
-    }, 200)
+    }
+    await logEdgeApiCall(admin, request, {
+      userId,
+      requestBody: { raw_message: rawMessage.slice(0, 500) },
+      responseBody: successPayload,
+      statusCode: 200,
+      startedAt,
+      source: 'webhook',
+    })
+    return json(successPayload, 200)
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err)
     const errorStack = err instanceof Error ? err.stack : undefined

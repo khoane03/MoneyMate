@@ -667,7 +667,7 @@ begin
 
   delete from public.transactions where owner_id = v_actor;
   delete from public.transfers where owner_id = v_actor;
-  delete from public.notifications where user_id = v_actor;
+  delete from public.notifications where recipient_id = v_actor;
 
   return jsonb_build_object('success', true);
 end;
