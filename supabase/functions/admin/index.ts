@@ -30,6 +30,60 @@ function json(request: Request, data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers })
 }
 
+const SENSITIVE_KEYS = new Set(['authorization', 'apikey', 'cookie', 'password', 'pin', 'secret', 'token', 'access_token', 'refresh_token', 'service_role_key'])
+
+function redactObject(input: unknown): unknown {
+  if (!input || typeof input !== 'object') return input
+  if (Array.isArray(input)) return input.map(redactObject)
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    out[key] = SENSITIVE_KEYS.has(key.toLowerCase()) ? '[REDACTED]' : redactObject(value)
+  }
+  return out
+}
+
+function extractClientIp(request: Request): string {
+  const forwarded = request.headers.get('x-forwarded-for')
+  if (forwarded) return forwarded.split(',')[0]?.trim() || 'unknown'
+  return request.headers.get('cf-connecting-ip') ?? request.headers.get('x-real-ip') ?? 'unknown'
+}
+
+async function logAdminApiCall(
+  admin: ReturnType<typeof createClient>,
+  request: Request,
+  userId: string | null,
+  requestBody: unknown,
+  responseBody: unknown,
+  statusCode: number,
+  startedAt: number,
+) {
+  try {
+    const parsedUrl = new URL(request.url)
+    const queryParams: Record<string, string> = {}
+    parsedUrl.searchParams.forEach((value, key) => { queryParams[key] = value })
+    const safeHeaders: Record<string, string> = {}
+    request.headers.forEach((value, key) => {
+      safeHeaders[key] = SENSITIVE_KEYS.has(key.toLowerCase()) ? '[REDACTED]' : value
+    })
+    await admin.from('api_request_logs').insert({
+      user_id: userId,
+      method: request.method,
+      url: parsedUrl.pathname + parsedUrl.search,
+      ip_address: extractClientIp(request),
+      status_code: statusCode,
+      duration_ms: Math.max(0, Date.now() - startedAt),
+      request_headers: safeHeaders,
+      query_params: queryParams,
+      request_body: redactObject(requestBody),
+      response_body: redactObject(responseBody),
+      user_agent: request.headers.get('user-agent') ?? null,
+      source: 'edge_function',
+    })
+  } catch {
+    // Logging must never break admin operations
+  }
+}
+
 async function audit(admin: ReturnType<typeof createClient>, actorId: string, entity: string, entityId: string, action: string) {
   const source = `${entity}:${entityId}:${action}:${Date.now()}`
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source)))].map(value => value.toString(16).padStart(2,'0')).join('')
@@ -59,6 +113,7 @@ Deno.serve(async request => {
   if (membershipError) return json(request, { error: 'admin_schema_unavailable' }, 503)
   if (!membership) return json(request, { error: 'admin_access_required', user_id: userData.user.id }, 403)
 
+  const startedAt = Date.now()
   let body: Record<string, unknown>
   try {
     const rawBody = await request.text()
@@ -68,9 +123,16 @@ Deno.serve(async request => {
     body = parsed as Record<string, unknown>
   } catch { return json(request, { error: 'invalid_request' }, 400) }
 
+  const respond = async (data: unknown, status = 200) => {
+    if (body.action !== 'list_api_logs') {
+      await logAdminApiCall(admin, request, userData.user.id, body, data, status, startedAt)
+    }
+    return json(request, data, status)
+  }
+
   switch (body.action) {
     case 'status':
-      return json(request, { is_admin: true, user_id: userData.user.id })
+      return respond({ is_admin: true, user_id: userData.user.id })
     case 'list_users': {
       const page = parseUserPage(body.page ?? 1)
       if (!page) return json(request, { error: 'invalid_admin_page' }, 400)
@@ -220,15 +282,40 @@ Deno.serve(async request => {
     }
     case 'save_public_settings': {
       const input = parsePublicNoticeInput(body.settings)
-      if (!input) return json(request, { error: 'invalid_public_notice' }, 400)
+      if (!input) return respond({ error: 'invalid_public_notice' }, 400)
       const { data: recipientsNotified, error: saveError } = await admin.rpc('save_public_notice_and_fanout', {
         p_actor_id: userData.user.id, p_active: input.active, p_title: input.title, p_body: input.body
       })
-      if (saveError) return json(request, { error: 'settings_update_failed' }, 502)
+      if (saveError) return respond({ error: 'settings_update_failed' }, 502)
       const { data, error } = await admin.from('app_public_settings').select('notice_active,notice_title,notice_body,updated_at').eq('id',true).single()
-      if (error || !data) return json(request, { error: 'settings_unavailable' }, 502)
+      if (error || !data) return respond({ error: 'settings_unavailable' }, 502)
       await audit(admin,userData.user.id,'app_public_settings','00000000-0000-4000-8000-000000000000','notice_updated')
-      return json(request,{settings:data,recipients_notified:recipientsNotified ?? 0})
+      return respond({settings:data,recipients_notified:recipientsNotified ?? 0})
+    }
+    case 'list_api_logs': {
+      const page = parseUserPage(body.page ?? 1)
+      if (!page) return json(request, { error: 'invalid_api_log_page' }, 400)
+      const perPage = 30
+      let query = admin
+        .from('api_request_logs')
+        .select('id,created_at,user_id,method,url,ip_address,status_code,duration_ms,request_headers,query_params,request_body,response_body,user_agent,source', { count: 'exact' })
+      if (typeof body.method === 'string' && body.method && body.method !== 'ALL') {
+        query = query.eq('method', body.method.toUpperCase())
+      }
+      if (typeof body.status_group === 'string' && body.status_group !== 'all') {
+        if (body.status_group === '2xx') query = query.gte('status_code', 200).lt('status_code', 300)
+        else if (body.status_group === '4xx') query = query.gte('status_code', 400).lt('status_code', 500)
+        else if (body.status_group === '5xx') query = query.gte('status_code', 500)
+      }
+      if (typeof body.search === 'string' && body.search.trim()) {
+        const term = body.search.trim().replace(/[%_]/g, '')
+        query = query.or(`url.ilike.%${term}%,ip_address.ilike.%${term}%`)
+      }
+      const { data, error, count } = await query
+        .order('created_at', { ascending: false })
+        .range((page - 1) * perPage, page * perPage - 1)
+      if (error) return json(request, { error: 'api_logs_unavailable' }, 502)
+      return json(request, { logs: data ?? [], page, total: count ?? 0, has_more: (count ?? 0) > page * perPage })
     }
     default:
       return json(request, { error: 'unknown_admin_action' }, 400)
