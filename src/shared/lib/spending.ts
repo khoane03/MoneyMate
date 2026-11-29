@@ -1,4 +1,8 @@
-export type SpendingMovement = { kind: string; amount_bigint: string }
+export type SpendingMovement = { kind: string; amount_bigint: string; include_in_income?: boolean | null }
+
+export function isIncomeKind(kind: string, includeInIncome?: boolean | null): boolean {
+  return kind === 'income' || (kind === 'borrowed_funds' && Boolean(includeInIncome))
+}
 
 export function isSpendingKind(kind: string): boolean {
   return kind === 'expense' || kind === 'loan_principal_payment'

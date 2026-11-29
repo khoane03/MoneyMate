@@ -1,12 +1,12 @@
-import { Button as CommonButton, Input as CommonInput, Dropdown as CommonDropdown } from '../../shared/ui/Controls'
+import { Button, Checkbox, IconButton, Button as CommonButton, Input as CommonInput, Dropdown as CommonDropdown } from '../../shared/ui/Controls'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Pencil, Plus, ReceiptText, Trash2, WalletCards, X } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Pencil, Plus, ReceiptText, Trash2, X } from 'lucide-react'
 import { useSearchParams, useLocation } from 'react-router-dom'
 import { z } from 'zod'
 import { supabase } from '../../shared/lib/supabase'
 import { formatVnd, normalizeVndInput, parseVnd } from '../../shared/lib/money'
 import { calculateLoanRemaining, groupLoansByLender, loanLenderGroupKey } from '../../shared/lib/loanBalances'
-import { isSpendingKind } from '../../shared/lib/spending'
+import { isIncomeKind, isSpendingKind } from '../../shared/lib/spending'
 import { formatDate } from '../../shared/lib/dateFormat'
 import { fetchAllPages } from '../../shared/lib/pagination'
 import { createUuid } from '../../shared/lib/uuid'
@@ -15,14 +15,14 @@ import { AmountInWords } from '../../shared/ui/AmountInWords'
 import { ReceiptAutofill } from '../../shared/ui/ReceiptAutofill'
 import { ImageViewer } from '../../shared/ui/ImageViewer'
 import { deletePrivateImage, getPrivateImageUrl, uploadPrivateImage } from '../../shared/lib/privateMedia'
-import { updatePersonalTransaction, deletePersonalTransaction } from '../../shared/lib/walletReconciliation'
+import { updatePersonalTransaction, deletePersonalTransaction } from '../../shared/lib/transactionActions'
+import { showToast } from '../../shared/ui/toast'
+import { BankInbox, type InboundBankTransaction } from './BankInbox'
 
-type Wallet = { id: string; display_name: string }
 type Category = { id: string; name: string; kind: 'income' | 'expense' }
 type LoanContact = { connection_id: string; user_id: string; display_name: string }
 type Transaction = {
   id: string
-  wallet_id: string | null
   kind: string
   amount_bigint: string
   occurred_at: string
@@ -32,6 +32,7 @@ type Transaction = {
   category_id: string | null
   loan_lender_name?: string | null
   loan_purpose?: string | null
+  include_in_income?: boolean | null
   transfer_id?: string | null
   evidence_url?: string | null
 }
@@ -46,7 +47,6 @@ type LoanLedgerRow = Pick<Transaction, 'id' | 'kind' | 'amount_bigint' | 'accoun
 }
 
 const schema = z.object({
-  walletId: z.union([z.uuid(), z.literal('')]),
   kind: z.enum(['income', 'expense', 'borrowed_funds', 'loan_principal_payment']),
   amount: z.string().regex(/^(0|[1-9]\d{0,18})$/),
   date: z.string().date(),
@@ -60,12 +60,10 @@ const kindLabels: Record<string, string> = {
   borrowed_funds: 'Vay',
   loan_principal_payment: 'Trả nợ',
   loan_repayment_received: 'Nhận trả nợ',
-  transfer_in: 'Nhận chuyển tiền',
-  transfer_out: 'Chuyển tiền',
   settlement_payment: 'Trả công nợ'
 }
 
-type FilterTab = 'all' | 'expense' | 'income' | 'transfer'
+type FilterTab = 'all' | 'expense' | 'income'
 const TRANSACTION_PAGE_SIZE = 50
 
 export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { composerOnly?: boolean; onClose?: () => void; onSaved?: (message: string) => void } = {}) {
@@ -74,7 +72,6 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
   const [searchParams, setSearchParams] = useSearchParams()
   const [idempotencyKey, setIdempotencyKey] = useState(() => createUuid())
   const [rows, setRows] = useState<Transaction[]>([])
-  const [wallets, setWallets] = useState<Wallet[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [loanContacts, setLoanContacts] = useState<LoanContact[]>([])
   const [loanRows, setLoanRows] = useState<LoanLedgerRow[]>([])
@@ -82,15 +79,12 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [showForm, setShowForm] = useState(false)
-  const [formMode, setFormMode] = useState<'transaction' | 'transfer'>('transaction')
   const [filterTab, setFilterTab] = useState<FilterTab>(() => searchParams.get('filter') === 'expense' ? 'expense' : 'all')
+  const [categoryFilter, setCategoryFilter] = useState('')
 
-  const [walletId, setWalletId] = useState('')
-  const [fromWalletId, setFromWalletId] = useState('')
-  const [toWalletId, setToWalletId] = useState('')
   const [kind, setKind] = useState<'income' | 'expense' | 'borrowed_funds' | 'loan_principal_payment'>('expense')
   const [affectsOutstanding, setAffectsOutstanding] = useState(true)
-  const [affectsWallet, setAffectsWallet] = useState(true)
+  const [includeInIncome, setIncludeInIncome] = useState(false)
   const [loanContact, setLoanContact] = useState('')
   const [loanOriginId, setLoanOriginId] = useState('')
   const [loanLenderChoice, setLoanLenderChoice] = useState('')
@@ -105,28 +99,30 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
   const [evidenceImage, setEvidenceImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [successMessage, setSuccessMessage] = useState('')
   const [editingRow, setEditingRow] = useState<Transaction | null>(null)
+  const [editKind, setEditKind] = useState('expense')
   const [editAmount, setEditAmount] = useState('')
   const [editDate, setEditDate] = useState('')
-  const [editWalletId, setEditWalletId] = useState('')
   const [editCategoryId, setEditCategoryId] = useState('')
   const [editNote, setEditNote] = useState('')
   const [editLender, setEditLender] = useState('')
   const [editPurpose, setEditPurpose] = useState('')
+  const [editIncludeInIncome, setEditIncludeInIncome] = useState(false)
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [inboundItems, setInboundItems] = useState<InboundBankTransaction[]>([])
 
   function openEdit(row: Transaction) {
     setEditingRow(row)
-    setEditAmount(row.amount_bigint)
+    setEditKind(row.kind)
+    setEditAmount(String(row.amount_bigint ?? ''))
     setEditDate(row.accounting_date)
-    setEditWalletId(row.wallet_id ?? '')
     setEditCategoryId(row.category_id ?? '')
     setEditNote(row.note ?? '')
     setEditLender(row.loan_lender_name ?? '')
     setEditPurpose(row.loan_purpose ?? '')
+    setEditIncludeInIncome(Boolean(row.include_in_income))
     setEditError('')
     setConfirmDelete(false)
   }
@@ -135,27 +131,49 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
     event.preventDefault()
     if (!editingRow) return
     setEditError('')
+    let parsedAmount: string
     try {
-      parseVnd(editAmount)
+      const value = parseVnd(String(editAmount ?? ''))
+      if (value <= 0n) throw new Error()
+      parsedAmount = value.toString()
     } catch {
       setEditError('Số tiền không hợp lệ.')
       return
     }
+    const targetRow = editingRow
+    const nextKind = ['income', 'expense'].includes(targetRow.kind) ? editKind : targetRow.kind
+    const nextCategoryId = ['income', 'expense'].includes(nextKind) ? (editCategoryId || null) : null
+    const nextNote = editNote.trim()
+    const nextIncludeInIncome = nextKind === 'borrowed_funds' ? editIncludeInIncome : false
+
     setEditBusy(true)
     try {
       await updatePersonalTransaction({
-        id: editingRow.id,
-        amount: editAmount,
+        id: targetRow.id,
+        kind: nextKind,
+        amount: parsedAmount,
         date: editDate,
-        walletId: editWalletId || null,
-        categoryId: editCategoryId || null,
-        note: editNote,
-        loanLenderName: editLender || null,
-        loanPurpose: editPurpose || null,
+        categoryId: nextCategoryId,
+        clearCategory: !nextCategoryId,
+        note: nextNote,
+        loanLenderName: editLender.trim() || null,
+        loanPurpose: editPurpose.trim() || null,
+        includeInIncome: nextKind === 'borrowed_funds' ? editIncludeInIncome : undefined,
       })
-      setSuccessMessage('Đã cập nhật giao dịch thành công.')
+      // Optimistic update without page reload
+      setRows(current => current.map(row => row.id === targetRow.id ? {
+        ...row,
+        kind: nextKind,
+        amount_bigint: parsedAmount,
+        accounting_date: editDate,
+        category_id: nextCategoryId,
+        note: nextNote,
+        loan_lender_name: editLender.trim() || null,
+        loan_purpose: editPurpose.trim() || null,
+        include_in_income: nextIncludeInIncome,
+      } : row))
       setEditingRow(null)
-      await refresh()
+      showToast('Đã cập nhật giao dịch thành công.', 'success')
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Không thể cập nhật giao dịch.')
     } finally {
@@ -165,15 +183,19 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
 
   async function handleDeleteTransaction() {
     if (!editingRow) return
+    const targetId = editingRow.id
+    const snapshot = rows
     setEditBusy(true)
     setEditError('')
+    // Optimistic removal without page reload
+    setRows(current => current.filter(row => row.id !== targetId))
+    setEditingRow(null)
     try {
-      await deletePersonalTransaction(editingRow.id)
-      setSuccessMessage('Đã xóa giao dịch thành công.')
-      setEditingRow(null)
-      await refresh()
+      await deletePersonalTransaction(targetId)
+      showToast('Đã xóa giao dịch thành công.', 'success')
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Không thể xóa giao dịch.')
+      setRows(snapshot)
+      showToast(err instanceof Error ? err.message : 'Không thể xóa giao dịch.', 'error')
     } finally {
       setEditBusy(false)
     }
@@ -197,7 +219,6 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
     return () => { sheet?.removeEventListener('keydown', onKey); if (previous?.isConnected) previous.focus() }
   }, [showForm, busy, onClose])
 
-  const walletlessHistoryEntry = kind === 'borrowed_funds' && !affectsWallet
   const selectedRepaymentLoan = loanRows.find(row => row.id === loanOriginId && row.kind === 'borrowed_funds')
   const repaymentChoices = useMemo(() => loanRows
     .filter(row => row.kind === 'borrowed_funds' && row.affects_outstanding && row.loan_lender_name && row.loan_purpose)
@@ -220,15 +241,13 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
     }
     const client = supabase
     setLoading(true)
-    const [tx, w, c, contacts, loanTransactions] = await Promise.all([
+    const [tx, c, contacts, loanTransactions, inbound] = await Promise.all([
       client
         .from('transactions')
-        .select('id,wallet_id,kind,amount_bigint,occurred_at,created_at,accounting_date,note,category_id,affects_outstanding,affects_wallet,loan_origin_transaction_id,loan_lender_name,loan_purpose,transfer_id')
+        .select('id,kind,amount_bigint,occurred_at,created_at,accounting_date,note,category_id,affects_outstanding,affects_wallet,include_in_income,loan_origin_transaction_id,loan_lender_name,loan_purpose,transfer_id')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .range(0, TRANSACTION_PAGE_SIZE - 1),
-      fetchAllPages((from, to) => client.from('wallets').select('id,display_name')
-        .eq('status', 'active').order('display_name').order('id').range(from, to)),
       fetchAllPages((from, to) => client.from('categories').select('id,name,kind')
         .order('kind').order('name').order('id').range(from, to)),
       fetchAllPages((from, to) => client.from('connection_members').select('connection_id,user_id,display_name')
@@ -236,9 +255,13 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       fetchAllPages((from, to) => client.from('transactions')
         .select('id,kind,amount_bigint,accounting_date,note,affects_outstanding,affects_wallet,loan_lender_name,loan_purpose,loan_origin_transaction_id,loan_connection_id,loan_counterparty_id')
         .in('kind', ['borrowed_funds', 'loan_principal_payment'])
-        .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to))
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
+      fetchAllPages((from, to) => client.from('inbound_bank_transactions')
+        .select('id,bank_code,account_number_hint,raw_message,amount_bigint,kind,description,occurred_at,status,suggested_wallet_id,suggested_category_id,matched_transaction_id,created_at')
+        .eq('status', 'pending')
+        .order('occurred_at', { ascending: false }).range(from, to))
     ])
-    if (tx.error || w.error || c.error || loanTransactions.error) {
+    if (tx.error || c.error || loanTransactions.error) {
       setError('Không tải được dữ liệu. Kiểm tra kết nối và thử lại.')
     } else {
       const transactionRows = (tx.data ?? []) as Transaction[]
@@ -251,13 +274,11 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       }
       setRows(transactionRows)
       setHasMore((tx.data ?? []).length === TRANSACTION_PAGE_SIZE)
-      const activeWallets = (w.data ?? []) as Wallet[]
-      setWallets(activeWallets)
       setCategories((c.data ?? []) as Category[])
       setLoanRows((loanTransactions.data ?? []) as LoanLedgerRow[])
+      setInboundItems((inbound.data ?? []) as InboundBankTransaction[])
       const ownId = (await client.auth.getUser()).data.user?.id
       setLoanContacts(((contacts.data ?? []) as LoanContact[]).filter(contact => contact.user_id !== ownId))
-      setWalletId(current => current || activeWallets[0]?.id || '')
     }
     setLoading(false)
   }, [])
@@ -269,7 +290,7 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
     const from = rows.length
     const { data, error: pageError } = await supabase
       .from('transactions')
-      .select('id,wallet_id,kind,amount_bigint,occurred_at,created_at,accounting_date,note,category_id,affects_outstanding,affects_wallet,loan_origin_transaction_id')
+      .select('id,kind,amount_bigint,occurred_at,created_at,accounting_date,note,category_id,affects_outstanding,affects_wallet,loan_origin_transaction_id')
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .range(from, from + TRANSACTION_PAGE_SIZE - 1)
@@ -293,36 +314,25 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
     void refresh()
   }, [refresh])
 
-  const openForm = useCallback(
-    (mode: 'transaction' | 'transfer') => {
-      setError('')
-      setFormMode(mode)
-      setIdempotencyKey(createUuid())
-      setAffectsOutstanding(true)
-      setAffectsWallet(true)
-      setLoanOriginId('')
-      setLoanLenderChoice('')
-      setLoanLender('')
-      setLoanPurpose('')
-      setEvidenceImage(null)
-      if (mode === 'transfer') {
-        setFromWalletId(wallets[0]?.id ?? '')
-        setToWalletId(wallets[1]?.id ?? '')
-      }
-      setShowForm(true)
-    },
-    [wallets]
-  )
+  const openForm = useCallback(() => {
+    setError('')
+    setIdempotencyKey(createUuid())
+    setAffectsOutstanding(true)
+    setLoanOriginId('')
+    setLoanLenderChoice('')
+    setLoanLender('')
+    setLoanPurpose('')
+    setEvidenceImage(null)
+    setShowForm(true)
+  }, [])
 
-  // Handle URL query trigger (?action=new or ?action=transfer)
+  // Handle URL query trigger (?action=new)
   useEffect(() => {
     const action = searchParams.get('action')
     const requestedKind = searchParams.get('kind')
-    const isWalletlessHistoryEntry = requestedKind === 'borrowed_funds' && searchParams.get('historical') === '1'
-    if (action === 'new' && (wallets.length > 0 || isWalletlessHistoryEntry)) {
-      openForm('transaction')
+    if (action === 'new') {
+      openForm()
       if (requestedKind === 'borrowed_funds' || requestedKind === 'loan_principal_payment') setKind(requestedKind)
-      if (isWalletlessHistoryEntry) setAffectsWallet(false)
       const requestedLoanId = searchParams.get('loanId')
       if (requestedLoanId) setLoanOriginId(requestedLoanId)
       const state = location.state as { loanLenderPrefill?: unknown } | null
@@ -334,24 +344,19 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       searchParams.delete('historical')
       searchParams.delete('loanId')
       setSearchParams(searchParams, { replace: true, state: location.state })
-    } else if (action === 'transfer' && wallets.length >= 2) {
-      openForm('transfer')
-      searchParams.delete('action')
-      setSearchParams(searchParams, { replace: true, state: location.state })
     }
-  }, [searchParams, wallets, openForm, setSearchParams, location.state])
+  }, [searchParams, openForm, setSearchParams, location.state])
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
-    setSuccessMessage('')
     const isLoan = ['borrowed_funds', 'loan_principal_payment'].includes(kind)
     const originLoan = loanRows.find(row => row.id === loanOriginId && row.kind === 'borrowed_funds')
     const normalizedLender = kind === 'loan_principal_payment' ? (originLoan?.loan_lender_name ?? '') : loanLender.trim()
     const normalizedPurpose = kind === 'loan_principal_payment' ? (originLoan?.loan_purpose ?? '') : loanPurpose.trim()
-    const parsed = schema.safeParse({ walletId, kind, amount, date, categoryId, note })
-    if (!parsed.success || (!walletlessHistoryEntry && !parsed.data?.walletId)) {
-      setError('Kiểm tra ví, ngày và số tiền. Số tiền phải là số nguyên đồng dương.')
+    const parsed = schema.safeParse({ kind, amount, date, categoryId, note })
+    if (!parsed.success) {
+      setError('Kiểm tra ngày và số tiền. Số tiền phải là số nguyên đồng dương.')
       return
     }
     try {
@@ -389,7 +394,7 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       : loanContact ? loanContact.split(':') : [null, null]
     const occurredAt = new Date(`${parsed.data.date}T12:00:00+07:00`).toISOString()
     const { data: savedEntry, error: saveError } = await supabase.rpc('create_personal_transaction', {
-      p_wallet_id: walletlessHistoryEntry ? null : parsed.data.walletId || null,
+      p_wallet_id: null,
       p_kind: parsed.data.kind,
       p_amount_bigint: parsed.data.amount,
       p_occurred_at: occurredAt,
@@ -402,16 +407,17 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       p_loan_counterparty_id: isLoan ? loanCounterpartyId : null,
       p_loan_lender_name: isLoan ? normalizedLender : null,
       p_loan_purpose: isLoan ? normalizedPurpose : null,
-      p_affects_wallet: isLoan ? (kind === 'borrowed_funds' ? affectsWallet : true) : true,
+      p_affects_wallet: false,
       p_loan_origin_transaction_id: kind === 'loan_principal_payment' ? loanOriginId : null,
-      p_share_with_counterparty: isLoan && (kind === 'borrowed_funds' ? Boolean(loanContact) : Boolean(originLoan?.loan_connection_id))
+      p_share_with_counterparty: isLoan && (kind === 'borrowed_funds' ? Boolean(loanContact) : Boolean(originLoan?.loan_connection_id)),
+      p_include_in_income: kind === 'borrowed_funds' ? includeInIncome : false
     })
     if (saveError) {
       setError(saveError.message.includes('repayment exceeds remaining loan balance')
         ? 'Số tiền trả vượt dư nợ còn lại. Tải lại sổ vay để cập nhật số mới nhất.'
         : saveError.message.includes('loan unavailable for repayment')
           ? 'Khoản vay này không còn trong danh sách trả nợ. Tải lại rồi chọn khoản khác.'
-          : 'Không thể lưu giao dịch. Kiểm tra ví, danh mục và quyền truy cập.')
+          : 'Không thể lưu giao dịch. Kiểm tra danh mục và quyền truy cập.')
     } else {
       let savedMessage = 'Đã lưu giao dịch.'
       const result = savedEntry as { id?: string; status?: string } | null
@@ -427,12 +433,12 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
             if (evidenceResult.error) throw evidenceResult.error
           } catch {
             if (path) await deletePrivateImage(path).catch(() => undefined)
-            savedMessage = 'Đã lưu giao dịch, nhưng ảnh minh chứng chưa tải lên được. Không tạo lại giao dịch để tránh ghi trùng khoản chi.'
+            savedMessage = 'Đã lưu giao dịch, nhưng ảnh minh chứng chưa tải lên được.'
           }
         }
       }
       if (kind === 'loan_principal_payment' && result?.status === 'pending') {
-        savedMessage = `Đã gửi yêu cầu trả nợ. Hai ví sẽ cập nhật sau khi bên cho vay xác nhận.${savedMessage.includes('ảnh minh chứng') ? ' Ảnh minh chứng chưa tải lên được.' : ''}`
+        savedMessage = `Đã gửi yêu cầu trả nợ. Dư nợ sẽ cập nhật sau khi bên cho vay xác nhận.${savedMessage.includes('ảnh minh chứng') ? ' Ảnh minh chứng chưa tải lên được.' : ''}`
       }
       setIdempotencyKey(createUuid())
       setShowForm(false)
@@ -442,178 +448,168 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       setLoanLender('')
       setLoanPurpose('')
       setLoanOriginId('')
-      setSuccessMessage(savedMessage)
+      setIncludeInIncome(false)
       if (onSaved) onSaved(savedMessage)
-      else await refresh()
-    }
-    setBusy(false)
-  }
-
-  async function transfer(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError('')
-    if (!fromWalletId || !toWalletId || fromWalletId === toWalletId) {
-      setError('Chọn hai ví khác nhau để chuyển tiền.')
-      return
-    }
-    try {
-      if (parseVnd(amount) <= 0n) throw new Error()
-    } catch {
-      setError('Số tiền chuyển phải lớn hơn 0 và nằm trong giới hạn lưu trữ.')
-      return
-    }
-    if (!supabase) {
-      setError('Cần cấu hình dịch vụ để chuyển tiền.')
-      return
-    }
-    setBusy(true)
-    const occurredAt = new Date(`${date}T12:00:00+07:00`).toISOString()
-    const { error: saveError } = await supabase.rpc('create_wallet_transfer', {
-      p_from_wallet_id: fromWalletId,
-      p_to_wallet_id: toWalletId,
-      p_amount_bigint: amount,
-      p_occurred_at: occurredAt,
-      p_idempotency_key: idempotencyKey
-    })
-    if (saveError) {
-      setError('Không thể chuyển tiền. Kiểm tra hai ví còn hoạt động và thử lại.')
-    } else {
-      setIdempotencyKey(createUuid())
-      setShowForm(false)
-      setAmount('')
-      if (onSaved) onSaved('Đã lưu. Số liệu trên màn hình đang được cập nhật.')
-      else await refresh()
+      else {
+        showToast(savedMessage, 'success')
+        await refresh()
+      }
     }
     setBusy(false)
   }
 
   const filteredRows = useMemo(() => {
-    if (filterTab === 'all') return rows
-    if (filterTab === 'expense') return rows.filter(r => isSpendingKind(r.kind))
-    if (filterTab === 'income') return rows.filter(r => r.kind === 'income')
-    if (filterTab === 'transfer')
-      return rows.filter(r => r.kind === 'transfer_in' || r.kind === 'transfer_out')
-    return rows
-  }, [rows, filterTab])
+    let list = rows
+    if (filterTab === 'expense') list = list.filter(r => isSpendingKind(r.kind))
+    else if (filterTab === 'income') list = list.filter(r => isIncomeKind(r.kind, r.include_in_income))
+    if (categoryFilter === '__uncategorized__') {
+      list = list.filter(r => !r.category_id && !['borrowed_funds', 'loan_principal_payment'].includes(r.kind))
+    } else if (categoryFilter) {
+      list = list.filter(r => r.category_id === categoryFilter)
+    }
+    return list
+  }, [rows, filterTab, categoryFilter])
+
+  const filterCategories = useMemo(() => {
+    if (filterTab === 'expense') return categories.filter(c => c.kind === 'expense')
+    if (filterTab === 'income') return categories.filter(c => c.kind === 'income')
+    return categories
+  }, [categories, filterTab])
 
   return (
-    <section className={`transactions-page${composerOnly ? " transaction-composer-only" : ""}`} aria-labelledby="tx-page-title">
+    <section className={`space-y-6 max-w-5xl mx-auto pb-12${composerOnly ? " transaction-composer-only" : ""}`} aria-labelledby="tx-page-title">
       <LoadingModal message="Đang tải dữ liệu giao dịch…" show={loading} />
-      <header className="content-heading">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border/40">
         <div>
-          <p className="eyebrow">SỔ TAY TÀI CHÍNH</p>
-          <h1 id="tx-page-title">Giao dịch</h1>
-          <p className="subheading">Theo dõi thu, chi và chuyển tiền giữa các ví của bạn.</p>
+          <p className="text-[11px] font-bold tracking-widest uppercase text-accent">SỔ TAY TÀI CHÍNH</p>
+          <h1 id="tx-page-title" className="text-2xl sm:text-3xl font-extrabold text-text tracking-tight mt-0.5">
+            Giao dịch
+          </h1>
+          <p className="text-sm text-muted mt-1">Ghi chép, tìm kiếm và chỉnh sửa các khoản thu chi của bạn.</p>
         </div>
-        <div className="transaction-actions">
-          <CommonButton
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+          <Button
             type="button"
-            className="secondary-button"
-            onClick={() => openForm('transfer')}
-            disabled={wallets.length < 2}
-          >
-            <WalletCards size={17} />
-            <span>Chuyển tiền</span>
-          </CommonButton>
-          <CommonButton
-            type="button"
-            className="primary-button mobile-plus-action"
-            onClick={() => openForm('transaction')}
-            disabled={wallets.length === 0}
+            variant="primary"
+            onClick={() => openForm()}
             aria-label="Thêm giao dịch"
             title="Thêm giao dịch"
           >
             <Plus size={18} />
-            <span className="mobile-plus-label">Thêm giao dịch</span>
-          </CommonButton>
+            <span>Thêm giao dịch</span>
+          </Button>
         </div>
       </header>
 
-      {wallets.length === 0 && !loading && (
-        <div className="notice">
-          <strong>Cần có ví</strong>
-          <span>Vui lòng tạo ví trong mục "Ví của tôi" trước khi ghi nhận giao dịch.</span>
-        </div>
-      )}
-
       {error && !showForm && (
-        <div className="form-error" role="alert">
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-500 text-sm flex items-center justify-between gap-3" role="alert">
           <span>{error}</span>
-          <CommonButton type="button" onClick={() => void refresh()}>
+          <Button variant="secondary" type="button" onClick={() => void refresh()}>
             Thử lại
-          </CommonButton>
+          </Button>
         </div>
       )}
 
-      {composerOnly && !showForm && <CommonButton type="button" className="secondary-button composer-close" onClick={onClose}>Đóng biểu mẫu</CommonButton>}
-      {/* Segmented Filter Control */}
-      <div className="segmented-filter-bar" role="tablist" aria-label="Bộ lọc loại giao dịch">
-        <CommonButton
-          type="button"
-          role="tab"
-          aria-selected={filterTab === 'all'}
-          className={`segment-btn ${filterTab === 'all' ? 'active' : ''}`}
-          onClick={() => setFilterTab('all')}
-        >
-          Tất cả
-        </CommonButton>
-        <CommonButton
-          type="button"
-          role="tab"
-          aria-selected={filterTab === 'expense'}
-          className={`segment-btn ${filterTab === 'expense' ? 'active' : ''}`}
-          onClick={() => setFilterTab('expense')}
-        >
-          Chi tiêu
-        </CommonButton>
-        <CommonButton
-          type="button"
-          role="tab"
-          aria-selected={filterTab === 'income'}
-          className={`segment-btn ${filterTab === 'income' ? 'active' : ''}`}
-          onClick={() => setFilterTab('income')}
-        >
-          Thu nhập
-        </CommonButton>
-        <CommonButton
-          type="button"
-          role="tab"
-          aria-selected={filterTab === 'transfer'}
-          className={`segment-btn ${filterTab === 'transfer' ? 'active' : ''}`}
-          onClick={() => setFilterTab('transfer')}
-        >
-          Chuyển khoản
-        </CommonButton>
+      {composerOnly && !showForm && <Button type="button" variant="secondary" onClick={onClose}>Đóng biểu mẫu</Button>}
+
+      {/* Inbound Bank Notification Inbox */}
+      {!composerOnly && (
+        <BankInbox
+          items={inboundItems}
+          categories={categories}
+          onRefresh={refresh}
+        />
+      )}
+
+      {/* Segmented Filter Control + Category Filter */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="segmented-filter-bar flex-1 p-1.5 rounded-2xl bg-surface border border-border/80 shadow-xs flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Bộ lọc loại giao dịch">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === 'all'}
+            className={`flex-1 min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 text-center whitespace-nowrap cursor-pointer active:scale-[0.98] ${
+              filterTab === 'all'
+                ? 'bg-accent text-white shadow-sm font-bold'
+                : 'text-muted hover:text-text hover:bg-surface-raised'
+            }`}
+            onClick={() => setFilterTab('all')}
+          >
+            Tất cả
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === 'expense'}
+            className={`flex-1 min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 text-center whitespace-nowrap cursor-pointer active:scale-[0.98] ${
+              filterTab === 'expense'
+                ? 'bg-expense text-white shadow-sm font-bold'
+                : 'text-muted hover:text-text hover:bg-surface-raised'
+            }`}
+            onClick={() => { setFilterTab('expense'); setCategoryFilter('') }}
+          >
+            Chi tiêu
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === 'income'}
+            className={`flex-1 min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 text-center whitespace-nowrap cursor-pointer active:scale-[0.98] ${
+              filterTab === 'income'
+                ? 'bg-income text-white shadow-sm font-bold'
+                : 'text-muted hover:text-text hover:bg-surface-raised'
+            }`}
+            onClick={() => { setFilterTab('income'); setCategoryFilter('') }}
+          >
+            Thu nhập
+          </button>
+        </div>
+
+        <div className="w-full sm:w-56 shrink-0">
+          <CommonDropdown
+            id="tx-category-filter"
+            aria-label="Lọc theo danh mục"
+            value={categoryFilter}
+            onChange={event => setCategoryFilter(event.target.value)}
+          >
+            <option value="">Tất cả danh mục</option>
+            <option value="__uncategorized__">Chưa phân loại</option>
+            {filterCategories.map(category => (
+              <option key={category.id} value={category.id}>
+                {filterTab === 'all'
+                  ? `${category.name} (${category.kind === 'income' ? 'Thu' : 'Chi'})`
+                  : category.name}
+              </option>
+            ))}
+          </CommonDropdown>
+        </div>
       </div>
 
       {/* Modal / Bottom Sheet Form */}
       {showForm && (
-        <div className="modal-backdrop" onClick={() => { if (!busy) { setShowForm(false); onClose?.() } }}>
+        <div className="modal-backdrop fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => { if (!busy) { setShowForm(false); onClose?.() } }}>
           <div
             ref={sheetRef}
-            className="bottom-sheet-modal"
+            className="bottom-sheet-modal w-full sm:max-w-lg bg-surface rounded-t-3xl sm:rounded-3xl border border-border/80 shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
             onClick={e => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-labelledby="form-sheet-title"
           >
-            <div className="sheet-handle" aria-hidden="true" />
-            <div className="sheet-header">
-              <h2 id="form-sheet-title">
-                {formMode === 'transaction' ? 'Giao dịch mới' : 'Chuyển tiền giữa các ví'}
+            <div className="flex items-center justify-between pb-2 border-b border-border/40">
+              <h2 id="form-sheet-title" className="text-lg font-bold text-text">
+                Giao dịch mới
               </h2>
-              <CommonButton
+              <IconButton
                 type="button"
-                className="sheet-close-btn"
+                label="Đóng biểu mẫu"
                 onClick={() => { if (!busy) { setShowForm(false); onClose?.() } }}
-                aria-label="Đóng biểu mẫu"
               >
-                <X size={20} />
-              </CommonButton>
+                <X size={18} />
+              </IconButton>
             </div>
 
-            {formMode === 'transaction' ? (
-              <form className="sheet-form" onSubmit={save}>
+              <form className="space-y-4" onSubmit={save}>
                 <ReceiptAutofill label="Chụp ảnh để tự điền và đính kèm" onImageSelected={setEvidenceImage} onApply={(suggestion) => {
                   setIdempotencyKey(createUuid())
                   if (suggestion.merchant) {
@@ -623,28 +619,51 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                   if (suggestion.total) setAmount(suggestion.total)
                   if (suggestion.accountingDate) setDate(suggestion.accountingDate)
                 }} />
-                <div className="form-kind-selector">
-                  <CommonButton type="button" className={`kind-pill expense ${kind === 'expense' ? 'selected' : ''}`} onClick={() => { setIdempotencyKey(createUuid()); setKind('expense'); setAffectsWallet(true); setLoanOriginId(''); setLoanLender(''); setLoanPurpose('') }}>Chi tiêu</CommonButton>
-                  <CommonButton type="button" className={`kind-pill income ${kind === 'income' ? 'selected' : ''}`} onClick={() => { setIdempotencyKey(createUuid()); setKind('income'); setAffectsWallet(true); setLoanOriginId(''); setLoanLender(''); setLoanPurpose('') }}>Thu nhập</CommonButton>
-                  <CommonButton type="button" className={`kind-pill loan ${kind === 'borrowed_funds' ? 'selected' : ''}`} onClick={() => { setIdempotencyKey(createUuid()); setAffectsOutstanding(true); setAffectsWallet(true); setCategoryId(''); setKind('borrowed_funds'); setLoanContact(''); setLoanOriginId(''); setLoanLenderChoice(''); setLoanLender(''); setLoanPurpose('') }}>Vay</CommonButton>
-                  <CommonButton type="button" className={`kind-pill loan ${kind === 'loan_principal_payment' ? 'selected' : ''}`} onClick={() => { setIdempotencyKey(createUuid()); setAffectsOutstanding(true); setAffectsWallet(true); setCategoryId(''); setKind('loan_principal_payment'); setLoanContact(''); setLoanOriginId(''); setLoanLenderChoice(''); setLoanLender(''); setLoanPurpose('') }}>Trả nợ</CommonButton>
+                <div className="kind-selector-grid grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-surface-raised border border-border/80">
+                  <button type="button" className={`kind-option min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer active:scale-[0.97] ${kind === 'expense' ? 'bg-expense text-white shadow-sm' : 'text-muted hover:text-text hover:bg-surface'}`} onClick={() => { setIdempotencyKey(createUuid()); setKind('expense'); setIncludeInIncome(false); setLoanOriginId(''); setLoanLender(''); setLoanPurpose('') }}>Chi tiêu</button>
+                  <button type="button" className={`kind-option min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer active:scale-[0.97] ${kind === 'income' ? 'bg-income text-white shadow-sm' : 'text-muted hover:text-text hover:bg-surface'}`} onClick={() => { setIdempotencyKey(createUuid()); setKind('income'); setIncludeInIncome(false); setLoanOriginId(''); setLoanLender(''); setLoanPurpose('') }}>Thu nhập</button>
+                  <button type="button" className={`kind-option min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer active:scale-[0.97] ${kind === 'borrowed_funds' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-text hover:bg-surface'}`} onClick={() => { setIdempotencyKey(createUuid()); setAffectsOutstanding(true); setIncludeInIncome(false); setCategoryId(''); setKind('borrowed_funds'); setLoanContact(''); setLoanOriginId(''); setLoanLenderChoice(''); setLoanLender(''); setLoanPurpose('') }}>Vay</button>
+                  <button type="button" className={`kind-option min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer active:scale-[0.97] ${kind === 'loan_principal_payment' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-text hover:bg-surface'}`} onClick={() => { setIdempotencyKey(createUuid()); setAffectsOutstanding(true); setIncludeInIncome(false); setCategoryId(''); setKind('loan_principal_payment'); setLoanContact(''); setLoanOriginId(''); setLoanLenderChoice(''); setLoanLender(''); setLoanPurpose('') }}>Trả nợ</button>
                 </div>
 
-                {kind === 'borrowed_funds' && <label className="loan-outstanding-toggle"><CommonInput type="checkbox" checked={!affectsWallet} onChange={event => { setIdempotencyKey(createUuid()); setAffectsWallet(!event.target.checked) }} />Khoản vay cũ — chỉ ghi nhận dư nợ, không cộng vào ví</label>}
-                {(kind === 'borrowed_funds' || kind === 'loan_principal_payment') && <label className="loan-outstanding-toggle"><CommonInput type="checkbox" checked={affectsOutstanding} disabled={kind === 'borrowed_funds' && Boolean(loanContact)} onChange={event => { setIdempotencyKey(createUuid()); setAffectsOutstanding(event.target.checked) }} />{kind === 'borrowed_funds' ? 'Cộng khoản này vào tổng dư nợ' : 'Trừ khoản này khỏi tổng dư nợ'}</label>}
-                {kind === 'borrowed_funds' && <div className="form-grid-2 loan-details-fields">
-                  <div className="field-group"><label htmlFor="tx-loan-lender">Vay từ ai?</label><CommonInput id="tx-loan-lender" value={loanLender} onChange={event => { setIdempotencyKey(createUuid()); setLoanLender(event.target.value) }} placeholder="Ví dụ: Anh Minh" maxLength={120} required /></div>
-                  <div className="field-group"><label htmlFor="tx-loan-purpose">Vay khoản gì?</label><CommonInput id="tx-loan-purpose" value={loanPurpose} onChange={event => { setIdempotencyKey(createUuid()); setLoanPurpose(event.target.value) }} placeholder="Ví dụ: Mua xe máy" maxLength={240} required /></div>
+                {kind === 'borrowed_funds' && (
+                  <div className="space-y-2.5">
+                    <Checkbox
+                      checked={affectsOutstanding}
+                      disabled={Boolean(loanContact)}
+                      onChange={event => { setIdempotencyKey(createUuid()); setAffectsOutstanding(event.target.checked) }}
+                      label="Cộng khoản này vào tổng dư nợ"
+                      description="Ghi nhận số tiền này vào tổng nợ đang theo dõi."
+                    />
+                    <Checkbox
+                      checked={includeInIncome}
+                      onChange={event => { setIdempotencyKey(createUuid()); setIncludeInIncome(event.target.checked) }}
+                      label="Cộng khoản này vào khoản thu"
+                      description="Bật nếu muốn tính số tiền vay này vào tổng thu nhập."
+                    />
+                  </div>
+                )}
+                {kind === 'loan_principal_payment' && (
+                  <Checkbox
+                    checked={affectsOutstanding}
+                    onChange={event => { setIdempotencyKey(createUuid()); setAffectsOutstanding(event.target.checked) }}
+                    label="Trừ khoản này khỏi tổng dư nợ"
+                    description="Khoản trả nợ này luôn được tính vào tổng chi tiêu."
+                  />
+                )}
+                {kind === 'borrowed_funds' && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1"><label htmlFor="tx-loan-lender" className="text-xs font-semibold text-text/80">Vay từ ai?</label><CommonInput id="tx-loan-lender" value={loanLender} onChange={event => { setIdempotencyKey(createUuid()); setLoanLender(event.target.value) }} placeholder="Ví dụ: Anh Minh" maxLength={120} required /></div>
+                  <div className="space-y-1"><label htmlFor="tx-loan-purpose" className="text-xs font-semibold text-text/80">Vay khoản gì?</label><CommonInput id="tx-loan-purpose" value={loanPurpose} onChange={event => { setIdempotencyKey(createUuid()); setLoanPurpose(event.target.value) }} placeholder="Ví dụ: Mua xe máy" maxLength={240} required /></div>
                 </div>}
-                {kind === 'loan_principal_payment' && <div className="loan-repayment-selection">
-                  <div className="field-group"><label htmlFor="tx-loan-lender-group">Người cho vay</label><CommonDropdown id="tx-loan-lender-group" value={loanLenderChoice} onChange={event => { setIdempotencyKey(createUuid()); setLoanLenderChoice(event.target.value); setLoanOriginId('') }} required><option value="">Chọn người cho vay</option>{repaymentGroups.map(group => {
+                {kind === 'loan_principal_payment' && <div className="space-y-3">
+                  <div className="space-y-1"><label htmlFor="tx-loan-lender-group" className="text-xs font-semibold text-text/80">Người cho vay</label><CommonDropdown id="tx-loan-lender-group" value={loanLenderChoice} onChange={event => { setIdempotencyKey(createUuid()); setLoanLenderChoice(event.target.value); setLoanOriginId('') }} required><option value="">Chọn người cho vay</option>{repaymentGroups.map(group => {
                     const remaining = group.loans.reduce((sum, loan) => sum + loan.remaining, 0n)
                     return <option key={group.key} value={group.key}>{group.lenderName} · {group.loans.length} khoản · còn {formatVnd(remaining.toString())}</option>
                   })}</CommonDropdown></div>
-                  <div className="field-group"><label htmlFor="tx-loan-origin">Khoản vay chi tiết</label><CommonDropdown id="tx-loan-origin" value={loanOriginId} onChange={event => { setIdempotencyKey(createUuid()); setLoanOriginId(event.target.value) }} required disabled={!selectedRepaymentGroup}><option value="">Chọn khoản vay cần trả</option>{selectedRepaymentGroup?.loans.map(loan => <option key={loan.id} value={loan.id}>{loan.loan_purpose} · {formatDate(loan.accounting_date)} · còn {formatVnd(loan.remaining.toString())}</option>)}</CommonDropdown>{repaymentChoices.length === 0 ? <small>Chưa có khoản vay còn dư nợ. Thêm khoản vay trước để ghi nhận thanh toán.</small> : <small>Chọn đúng khoản vay chi tiết; khoản trả sẽ được ghi vào dư nợ của khoản đó.</small>}</div>
+                  <div className="space-y-1"><label htmlFor="tx-loan-origin" className="text-xs font-semibold text-text/80">Khoản vay chi tiết</label><CommonDropdown id="tx-loan-origin" value={loanOriginId} onChange={event => { setIdempotencyKey(createUuid()); setLoanOriginId(event.target.value) }} required disabled={!selectedRepaymentGroup}><option value="">Chọn khoản vay cần trả</option>{selectedRepaymentGroup?.loans.map(loan => <option key={loan.id} value={loan.id}>{loan.loan_purpose} · {formatDate(loan.accounting_date)} · còn {formatVnd(loan.remaining.toString())}</option>)}</CommonDropdown>{repaymentChoices.length === 0 ? <small className="text-[11px] text-muted">Chưa có khoản vay còn dư nợ. Thêm khoản vay trước để ghi nhận thanh toán.</small> : <small className="text-[11px] text-muted">Chọn đúng khoản vay chi tiết; khoản trả sẽ được ghi vào dư nợ của khoản đó.</small>}</div>
                 </div>}
-                {kind === 'borrowed_funds' && loanContacts.length > 0 && <div className="field-group"><label htmlFor="tx-loan-contact">Chia sẻ khoản vay với</label><CommonDropdown id="tx-loan-contact" value={loanContact} onChange={event => { setIdempotencyKey(createUuid()); setLoanContact(event.target.value); if (event.target.value) setAffectsOutstanding(true) }}><option value="">Chỉ mình tôi</option>{loanContacts.map(contact => <option key={`${contact.connection_id}:${contact.user_id}`} value={`${contact.connection_id}:${contact.user_id}`}>{contact.display_name}</option>)}</CommonDropdown><small>{loanContact ? 'Người này sẽ thấy người cho vay, mục đích, số tiền và các lần trả của khoản vay. Ví và giao dịch riêng không được chia sẻ.' : 'Chọn một người để cùng theo dõi khoản vay và các lần trả.'}</small></div>}
-                {kind === 'loan_principal_payment' && selectedRepaymentLoan?.loan_connection_id && <p className="loan-sharing-hint" role="status">Khoản trả này sẽ tiếp tục được chia sẻ với {loanContacts.find(contact => contact.connection_id === selectedRepaymentLoan.loan_connection_id && contact.user_id === selectedRepaymentLoan.loan_counterparty_id)?.display_name ?? 'người kết nối'}.</p>}
+                {kind === 'borrowed_funds' && loanContacts.length > 0 && <div className="space-y-1"><label htmlFor="tx-loan-contact" className="text-xs font-semibold text-text/80">Chia sẻ khoản vay với</label><CommonDropdown id="tx-loan-contact" value={loanContact} onChange={event => { setIdempotencyKey(createUuid()); setLoanContact(event.target.value); if (event.target.value) setAffectsOutstanding(true) }}><option value="">Chỉ mình tôi</option>{loanContacts.map(contact => <option key={`${contact.connection_id}:${contact.user_id}`} value={`${contact.connection_id}:${contact.user_id}`}>{contact.display_name}</option>)}</CommonDropdown><small className="text-[11px] text-muted">{loanContact ? 'Người này sẽ thấy người cho vay, mục đích, số tiền và các lần trả của khoản vay. Ví và giao dịch riêng không được chia sẻ.' : 'Chọn một người để cùng theo dõi khoản vay và các lần trả.'}</small></div>}
+                {kind === 'loan_principal_payment' && selectedRepaymentLoan?.loan_connection_id && <p className="text-xs text-muted" role="status">Khoản trả này sẽ tiếp tục được chia sẻ với {loanContacts.find(contact => contact.connection_id === selectedRepaymentLoan.loan_connection_id && contact.user_id === selectedRepaymentLoan.loan_counterparty_id)?.display_name ?? 'người kết nối'}.</p>}
 
                 <div className="field-group">
                   <label htmlFor="tx-amount">Số tiền (₫)</label>
@@ -667,38 +686,18 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                   <AmountInWords id="tx-amount" value={amount} />
                 </div>
 
-                <div className={`form-grid-2 ${walletlessHistoryEntry ? 'loan-date-only' : ''}`}>
-                  {!walletlessHistoryEntry && <div className="field-group">
-                    <label htmlFor="tx-wallet">Ví giao dịch</label>
-                    <CommonDropdown
-                      id="tx-wallet"
-                      value={walletId}
-                      onChange={event => {
-                        setIdempotencyKey(createUuid())
-                        setWalletId(event.target.value)
-                      }}
-                    >
-                      {wallets.map(wallet => (
-                        <option key={wallet.id} value={wallet.id}>
-                          {wallet.display_name}
-                        </option>
-                      ))}
-                    </CommonDropdown>
-                  </div>}
-
-                  <div className="field-group">
-                    <label htmlFor="tx-date">Ngày ghi sổ</label>
-                    <CommonInput
-                      id="tx-date"
-                      type="date"
-                      value={date}
-                      onChange={event => {
-                        setIdempotencyKey(createUuid())
-                        setDate(event.target.value)
-                      }}
-                      required
-                    />
-                  </div>
+                <div className="field-group">
+                  <label htmlFor="tx-date">Ngày ghi sổ</label>
+                  <CommonInput
+                    id="tx-date"
+                    type="date"
+                    value={date}
+                    onChange={event => {
+                      setIdempotencyKey(createUuid())
+                      setDate(event.target.value)
+                    }}
+                    required
+                  />
                 </div>
 
                 {!['borrowed_funds', 'loan_principal_payment'].includes(kind) && <div className="field-group">
@@ -750,187 +749,91 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                   </CommonButton>
                 </div>
               </form>
-            ) : (
-              <form className="sheet-form" onSubmit={transfer}>
-                <p className="field-help">
-                  Khoản chuyển tiền giữa hai ví cá nhân tạo bút toán ghép cặp và không làm thay đổi tổng tài sản ròng.
-                </p>
-
-                <div className="field-group">
-                  <label htmlFor="transfer-amount">Số tiền chuyển (₫)</label>
-                  <CommonInput
-                    id="transfer-amount"
-                    className="big-amount-input"
-                    inputMode="numeric"
-                    placeholder="0 ₫"
-                    value={amount}
-                    onChange={event => {
-                      setIdempotencyKey(createUuid())
-                      setAmount(normalizeVndInput(event.target.value))
-                    }}
-                    required
-                    autoFocus
-                  />
-                  <AmountInWords id="transfer-amount" value={amount} />
-                  {amount && (
-                    <small className="amount-preview-label">{formatVnd(amount)}</small>
-                  )}
-                </div>
-
-                <div className="form-grid-2">
-                  <div className="field-group">
-                    <label htmlFor="transfer-from">Chuyển từ ví</label>
-                    <CommonDropdown
-                      id="transfer-from"
-                      value={fromWalletId}
-                      onChange={event => {
-                        setIdempotencyKey(createUuid())
-                        setFromWalletId(event.target.value)
-                        if (event.target.value === toWalletId) {
-                          setToWalletId(
-                            wallets.find(wallet => wallet.id !== event.target.value)?.id ?? ''
-                          )
-                        }
-                      }}
-                    >
-                      {wallets.map(wallet => (
-                        <option key={wallet.id} value={wallet.id}>
-                          {wallet.display_name}
-                        </option>
-                      ))}
-                    </CommonDropdown>
-                  </div>
-
-                  <div className="field-group">
-                    <label htmlFor="transfer-to">Chuyển đến ví</label>
-                    <CommonDropdown
-                      id="transfer-to"
-                      value={toWalletId}
-                      onChange={event => {
-                        setIdempotencyKey(createUuid())
-                        setToWalletId(event.target.value)
-                      }}
-                    >
-                      {wallets
-                        .filter(wallet => wallet.id !== fromWalletId)
-                        .map(wallet => (
-                          <option key={wallet.id} value={wallet.id}>
-                            {wallet.display_name}
-                          </option>
-                        ))}
-                    </CommonDropdown>
-                  </div>
-                </div>
-
-                <div className="field-group">
-                  <label htmlFor="transfer-date">Ngày chuyển tiền</label>
-                  <CommonInput
-                    id="transfer-date"
-                    type="date"
-                    value={date}
-                    onChange={event => {
-                      setIdempotencyKey(createUuid())
-                      setDate(event.target.value)
-                    }}
-                    required
-                  />
-                </div>
-
-                {error && <div className="form-error" role="alert">{error}</div>}
-                <div className="sheet-form-actions">
-                  <CommonButton
-                    className="secondary-button"
-                    type="button"
-                    onClick={() => { if (!busy) { setShowForm(false); onClose?.() } }}
-                  >
-                    Hủy
-                  </CommonButton>
-                  <CommonButton className="primary-button" disabled={busy}>
-                    Xác nhận chuyển
-                  </CommonButton>
-                </div>
-              </form>
-            )}
           </div>
         </div>
       )}
 
       {/* Transaction List */}
-      {successMessage && <p className="data-status success" role="status">{successMessage}</p>}
       {loading && rows.length === 0 ? null : filteredRows.length === 0 ? (
-        <div className="wallet-empty">
-          <ReceiptText size={32} />
-          <h2>Chưa có giao dịch phù hợp</h2>
-          <p>
-            {rows.length === 0
-              ? 'Mọi thu chi sẽ được bảo vệ riêng tư theo tài khoản của bạn.'
-              : 'Không có giao dịch nào trong bộ lọc này.'}
-          </p>
-          <CommonButton
+        <div className="text-center py-16 px-4 rounded-3xl border border-dashed border-border/80 bg-surface/50 space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-accent/10 text-accent flex items-center justify-center mx-auto">
+            <ReceiptText size={32} />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-text">Chưa có giao dịch phù hợp</h2>
+            <p className="text-xs text-muted max-w-sm mx-auto">
+              {rows.length === 0
+                ? 'Mọi thu chi sẽ được bảo vệ riêng tư theo tài khoản của bạn.'
+                : 'Không có giao dịch nào trong bộ lọc này.'}
+            </p>
+          </div>
+          <Button
             type="button"
-            className="primary-button mobile-plus-action"
-            onClick={() => openForm('transaction')}
-            disabled={wallets.length === 0}
-            style={{ marginTop: '12px' }}
+            variant="primary"
+            onClick={() => openForm()}
             aria-label="Ghi giao dịch ngay"
             title="Ghi giao dịch ngay"
           >
             <Plus size={18} />
-            <span className="mobile-plus-label">Ghi giao dịch ngay</span>
-          </CommonButton>
+            <span>Ghi giao dịch ngay</span>
+          </Button>
         </div>
       ) : (
-        <ul className="wallet-list">
+        <ul className="space-y-2.5">
           {filteredRows.map(row => {
-            const isPositive = row.kind === 'income' || row.kind === 'transfer_in'
-            const isTransfer = row.kind === 'transfer_in' || row.kind === 'transfer_out'
-            const walletName =
-              wallets.find(wallet => wallet.id === row.wallet_id)?.display_name ?? (row.wallet_id ? 'Ví' : 'Không ảnh hưởng ví')
+            const isPositive = isIncomeKind(row.kind, row.include_in_income)
+            const categoryName = categories.find(c => c.id === row.category_id)?.name ?? (kindLabels[row.kind] || 'Chưa phân loại')
 
             return (
-              <li key={row.id} className="tx-list-row">
-                <span
-                  className={`wallet-icon ${
-                    isTransfer
-                      ? 'transfer-icon'
-                      : isPositive
-                      ? 'income-icon'
-                      : 'expense-icon'
-                  }`}
-                >
-                  {isTransfer ? (
-                    <WalletCards size={18} />
-                  ) : isPositive ? (
-                    <ArrowDownLeft size={18} />
-                  ) : (
-                    <ArrowUpRight size={18} />
-                  )}
-                </span>
-                <div className="wallet-info">
-                  <strong>
-                    {row.note.trim() || kindLabels[row.kind] || row.kind}
-                  </strong>
-                  <small>
-                    {formatDate(row.accounting_date)} · {walletName}
-                    {row.note ? ` · ${kindLabels[row.kind] ?? ''}` : ''}
-                  </small>
-                  {row.evidence_url && <ImageViewer src={row.evidence_url} alt={`Ảnh minh chứng: ${row.note.trim() || kindLabels[row.kind] || 'giao dịch'}`} label="Xem ảnh minh chứng" className="transaction-proof-link" />}
+              <li
+                key={row.id}
+                className="tx-list-item p-4 sm:p-5 rounded-2xl bg-surface border border-border/80 shadow-xs hover:shadow-md hover:border-accent/40 transition-all duration-200 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <span
+                    className={`w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
+                      isPositive
+                        ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+                        : 'bg-rose-500/10 text-rose-500 border-rose-500/20'
+                    }`}
+                  >
+                    {isPositive ? (
+                      <ArrowDownLeft size={19} />
+                    ) : (
+                      <ArrowUpRight size={19} />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <strong className="text-sm sm:text-base font-bold text-text block truncate">
+                      {row.note.trim() || kindLabels[row.kind] || row.kind}
+                    </strong>
+                    <p className="text-xs text-muted truncate">
+                      {formatDate(row.accounting_date)} · {categoryName}
+                    </p>
+                    {row.evidence_url && (
+                      <div className="pt-0.5">
+                        <ImageViewer src={row.evidence_url} alt={`Ảnh minh chứng: ${row.note.trim() || kindLabels[row.kind] || 'giao dịch'}`} label="Xem ảnh minh chứng" className="text-xs text-accent font-medium hover:underline inline-flex items-center gap-1" />
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="tx-row-actions">
-                  <b className={isPositive ? 'amount-in' : 'amount-out'}>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <b className={`text-sm sm:text-base font-extrabold tabular-nums ${isPositive ? 'text-emerald-500' : 'text-rose-500'}`}>
                     {isPositive ? '+' : '−'}
                     {formatVnd(row.amount_bigint)}
                   </b>
-                  <CommonButton
+                  <Button
                     type="button"
-                    className="secondary-button tx-edit-btn"
-                    onClick={e => { e.stopPropagation(); openEdit(row) }}
+                    variant="secondary"
+                    className="!min-h-[36px] !px-3 !py-1 !text-xs"
+                    onClick={(e: React.MouseEvent) => { e.stopPropagation(); openEdit(row) }}
                     aria-label={`Sửa giao dịch ${row.note || kindLabels[row.kind] || ''}`}
                     title="Sửa giao dịch"
                   >
                     <Pencil size={13} aria-hidden="true" />
                     <span>Sửa</span>
-                  </CommonButton>
+                  </Button>
                 </div>
               </li>
             )
@@ -974,7 +877,7 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                   Xác nhận xóa giao dịch này?
                 </p>
                 <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '8px 0 16px' }}>
-                  Số tiền {formatVnd(editingRow.amount_bigint)} sẽ được hoàn lại vào số dư ví tương ứng. Hành động này không thể hoàn tác.
+                  Giao dịch {formatVnd(editingRow.amount_bigint)} sẽ bị xóa khỏi sổ thu chi. Hành động này không thể hoàn tác.
                 </p>
                 {editError && <div className="form-error" role="alert" style={{ marginBottom: '12px' }}>{editError}</div>}
                 <div className="sheet-form-actions" style={{ justifyContent: 'center' }}>
@@ -998,11 +901,40 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
               </div>
             ) : (
               <form className="sheet-form" onSubmit={event => void handleUpdateTransaction(event)}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                  <span className={`kind-pill ${editingRow.kind.includes('income') ? 'income' : editingRow.kind.includes('transfer') ? 'transfer' : editingRow.kind.includes('loan') || editingRow.kind.includes('borrowed') ? 'loan' : 'expense'} selected`}>
-                    {kindLabels[editingRow.kind] ?? editingRow.kind}
-                  </span>
-                  {editingRow.transfer_id && <small style={{ color: 'var(--muted)' }}>(Bút toán chuyển tiền đôi)</small>}
+                {['income', 'expense'].includes(editingRow.kind) ? (
+                  <div className="kind-selector-grid grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-surface-raised border border-border/80 mb-2">
+                    <button
+                      type="button"
+                      className={`kind-option min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${editKind === 'expense' ? 'bg-expense text-white shadow-xs' : 'text-muted hover:text-text'}`}
+                      onClick={() => { setEditKind('expense'); setEditCategoryId('') }}
+                    >
+                      Chi tiêu
+                    </button>
+                    <button
+                      type="button"
+                      className={`kind-option min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${editKind === 'income' ? 'bg-income text-white shadow-xs' : 'text-muted hover:text-text'}`}
+                      onClick={() => { setEditKind('income'); setEditCategoryId('') }}
+                    >
+                      Thu nhập
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                    <span className={`kind-pill ${editingRow.kind.includes('income') ? 'income' : editingRow.kind.includes('loan') || editingRow.kind.includes('borrowed') ? 'loan' : 'expense'} selected`}>
+                      {kindLabels[editingRow.kind] ?? editingRow.kind}
+                    </span>
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <label htmlFor="edit-tx-note">Tiêu đề / Ghi chú</label>
+                  <CommonInput
+                    id="edit-tx-note"
+                    value={editNote}
+                    onChange={event => setEditNote(event.target.value)}
+                    placeholder="Tên khoản thu chi hoặc ghi chú..."
+                    maxLength={240}
+                  />
                 </div>
 
                 <div className="field-group">
@@ -1015,41 +947,23 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                     value={editAmount}
                     onChange={event => setEditAmount(normalizeVndInput(event.target.value))}
                     required
-                    autoFocus
                   />
                   {editAmount && <small className="amount-preview-label">{formatVnd(editAmount)}</small>}
                   <AmountInWords id="edit-tx-amount" value={editAmount} />
                 </div>
 
-                <div className="form-grid-2">
-                  <div className="field-group">
-                    <label htmlFor="edit-tx-wallet">Tài khoản ví</label>
-                    <CommonDropdown
-                      id="edit-tx-wallet"
-                      value={editWalletId}
-                      onChange={event => setEditWalletId(event.target.value)}
-                      disabled={!editingRow.wallet_id}
-                    >
-                      <option value="">{editingRow.wallet_id ? 'Chọn ví' : 'Không dùng ví'}</option>
-                      {wallets.map(wallet => (
-                        <option key={wallet.id} value={wallet.id}>{wallet.display_name}</option>
-                      ))}
-                    </CommonDropdown>
-                  </div>
-
-                  <div className="field-group">
-                    <label htmlFor="edit-tx-date">Ngày ghi nhận</label>
-                    <CommonInput
-                      id="edit-tx-date"
-                      type="date"
-                      value={editDate}
-                      onChange={event => setEditDate(event.target.value)}
-                      required
-                    />
-                  </div>
+                <div className="field-group">
+                  <label htmlFor="edit-tx-date">Ngày ghi nhận</label>
+                  <CommonInput
+                    id="edit-tx-date"
+                    type="date"
+                    value={editDate}
+                    onChange={event => setEditDate(event.target.value)}
+                    required
+                  />
                 </div>
 
-                {['expense', 'income'].includes(editingRow.kind) && (
+                {['expense', 'income'].includes(editKind) && (
                   <div className="field-group">
                     <label htmlFor="edit-tx-category">Danh mục</label>
                     <CommonDropdown
@@ -1059,7 +973,7 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                     >
                       <option value="">Không phân loại</option>
                       {categories
-                        .filter(c => c.kind === (editingRow.kind === 'income' ? 'income' : 'expense'))
+                        .filter(c => c.kind === (editKind === 'income' ? 'income' : 'expense'))
                         .map(category => (
                           <option key={category.id} value={category.id}>{category.name}</option>
                         ))}
@@ -1068,40 +982,37 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                 )}
 
                 {editingRow.kind === 'borrowed_funds' && (
-                  <div className="form-grid-2">
-                    <div className="field-group">
-                      <label htmlFor="edit-tx-lender">Vay từ ai?</label>
-                      <CommonInput
-                        id="edit-tx-lender"
-                        value={editLender}
-                        onChange={event => setEditLender(event.target.value)}
-                        placeholder="Ví dụ: Anh Minh"
-                        maxLength={120}
-                      />
+                  <div className="space-y-3">
+                    <div className="form-grid-2">
+                      <div className="field-group">
+                        <label htmlFor="edit-tx-lender">Vay từ ai?</label>
+                        <CommonInput
+                          id="edit-tx-lender"
+                          value={editLender}
+                          onChange={event => setEditLender(event.target.value)}
+                          placeholder="Ví dụ: Anh Minh"
+                          maxLength={120}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor="edit-tx-purpose">Mục đích vay</label>
+                        <CommonInput
+                          id="edit-tx-purpose"
+                          value={editPurpose}
+                          onChange={event => setEditPurpose(event.target.value)}
+                          placeholder="Ví dụ: Mua laptop"
+                          maxLength={240}
+                        />
+                      </div>
                     </div>
-                    <div className="field-group">
-                      <label htmlFor="edit-tx-purpose">Mục đích vay</label>
-                      <CommonInput
-                        id="edit-tx-purpose"
-                        value={editPurpose}
-                        onChange={event => setEditPurpose(event.target.value)}
-                        placeholder="Ví dụ: Mua laptop"
-                        maxLength={240}
-                      />
-                    </div>
+                    <Checkbox
+                      checked={editIncludeInIncome}
+                      onChange={event => setEditIncludeInIncome(event.target.checked)}
+                      label="Cộng khoản này vào khoản thu"
+                      description="Bật nếu muốn tính số tiền vay này vào tổng thu nhập."
+                    />
                   </div>
                 )}
-
-                <div className="field-group">
-                  <label htmlFor="edit-tx-note">Ghi chú</label>
-                  <CommonInput
-                    id="edit-tx-note"
-                    value={editNote}
-                    onChange={event => setEditNote(event.target.value)}
-                    placeholder="Ghi chú thêm (tùy chọn)..."
-                    maxLength={240}
-                  />
-                </div>
 
                 {editError && <div className="form-error" role="alert">{editError}</div>}
 
