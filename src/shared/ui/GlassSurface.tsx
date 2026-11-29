@@ -13,8 +13,9 @@ export function GlassSurface({
   ...props
 }: GlassSurfaceProps) {
   return (
-    <Component className={`glass-surface ${className}`.trim()} {...props}>
+    <Component className={`glass-surface backdrop-blur-xl bg-surface/85 border-border/70 ${className}`.trim()} {...props}>
       {children}
     </Component>
   )
 }
+

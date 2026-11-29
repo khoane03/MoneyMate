@@ -103,26 +103,205 @@ export function BudgetsPage() {
     return { ...budget, label: category?.name ?? 'Ngân sách chung', spent, planned, projected, limitAmount, ...getBudgetMetrics(projected, limitAmount) }
   })
 
-  return <section className="budgets-page" aria-labelledby="budgets-title">
-    <LoadingModal message="Đang tổng hợp ngân sách tháng…" show={loading} />
-    <header className="content-heading budgets-heading"><div><p className="eyebrow">KẾ HOẠCH CHI TIÊU</p><h1 id="budgets-title">Ngân sách</h1><p className="subheading">Theo dõi chi tiêu so với hạn mức trong {monthLabel}.</p></div><div className="budget-month-badge"><Target size={16}/>{monthLabel}</div></header>
-    {error && <div className="form-error" role="alert">{error}<Button onClick={() => void refresh()}>Thử lại</Button></div>}{success && <p className="budget-success" role="status">{success}</p>}
-    <form className="budget-form" onSubmit={save}><div className="budget-form-intro"><span className="budget-form-kicker">THÁNG NÀY</span><h2>Đặt hạn mức</h2><p>Chọn một danh mục hoặc áp dụng cho tổng chi tiêu.</p></div><div className="budget-field"><label htmlFor="budget-category">Phạm vi ngân sách</label><Dropdown id="budget-category" value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Tổng chi tiêu</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</Dropdown></div><div className="budget-field"><label htmlFor="budget-limit">Hạn mức (₫)</label><Input id="budget-limit" inputMode="numeric" placeholder="Ví dụ: 5.000.000" value={limit} onChange={event => setLimit(normalizeVndInput(event.target.value))} required/><AmountInWords id="budget-limit" value={limit}/></div><Button type="submit" variant="primary" className="mobile-plus-action" aria-label="Lưu hạn mức" title="Lưu hạn mức" disabled={busy || loading}>{busy ? <LoaderCircle size={18} className="spin" aria-hidden="true"/> : <><CirclePlus size={17} aria-hidden="true"/><span className="mobile-plus-label">Lưu hạn mức</span></>}</Button></form>
-    <div className="budget-overview-card"><div className="budget-overview-icon"><Gauge size={20}/></div><div><span>Đã chi / Dự kiến / Có thể chi</span><strong>{formatVnd(spentTotal)} / {formatVnd(forecastTotal)} / {formatVnd(spentTotal + forecastTotal)}</strong></div><small>{transactions.length} khoản thực tế · {plannedExpenses.length} khoản dự kiến</small></div>
-    <div className="budget-list-heading budget-section-heading"><div><span className="budget-form-kicker">TỔNG QUAN DANH MỤC</span><h2>Hạn mức của tháng</h2><p>Cập nhật theo các khoản chi đã ghi sổ.</p></div><IconButton onClick={() => void refresh()} label="Làm mới ngân sách" disabled={loading}><RefreshCw size={17}/></IconButton></div>
-    {loading ? null : budgetCards.length === 0 ? (
-      <div className="wallet-empty budget-empty-state"><Target size={28}/><h2>Chưa đặt ngân sách</h2><p>Thêm hạn mức đầu tiên để biết mình đã sử dụng bao nhiêu ngân sách tháng này.</p></div>
-    ) : (
-      <ul className="budget-list">{budgetCards.map(budget => (
-        <li className={`budget-card ${budget.state}`} key={budget.id}>
-          <div className="budget-card-top">
-            <div className="budget-card-values"><span className="budget-scope">{budget.label}</span><strong>{formatVnd(budget.projected)} <small>/ {formatVnd(budget.limitAmount)}</small></strong><small>Đã chi {formatVnd(budget.spent)} · Dự kiến {formatVnd(budget.planned)}</small></div>
-            <span className={`budget-state-label ${budget.state}`}>{budget.state === 'over' ? 'Đã vượt hạn mức' : budget.state === 'near' ? 'Sắp chạm hạn mức' : 'Trong hạn mức'}</span>
+  return (
+    <section className="space-y-6 max-w-5xl mx-auto pb-12" aria-labelledby="budgets-title">
+      <LoadingModal message="Đang tổng hợp ngân sách tháng…" show={loading} />
+
+      {/* Header */}
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border/40">
+        <div>
+          <p className="text-[11px] font-bold tracking-widest uppercase text-accent">KẾ HOẠCH CHI TIÊU</p>
+          <h1 id="budgets-title" className="text-2xl sm:text-3xl font-extrabold text-text tracking-tight mt-0.5">
+            Ngân sách
+          </h1>
+          <p className="text-sm text-muted mt-1">
+            Theo dõi chi tiêu so với hạn mức trong {monthLabel}.
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-accent/10 text-accent font-semibold text-xs border border-accent/20 self-start sm:self-auto shrink-0 shadow-xs">
+          <Target size={15} />
+          <span>{monthLabel}</span>
+        </div>
+      </header>
+
+      {/* Alerts */}
+      {error && (
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-500 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+          <span>{error}</span>
+          <Button variant="secondary" onClick={() => void refresh()}>Thử lại</Button>
+        </div>
+      )}
+      {success && (
+        <p className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-sm font-medium" role="status">
+          {success}
+        </p>
+      )}
+
+      {/* Budget Set Form */}
+      <form onSubmit={save} className="p-5 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs space-y-4">
+        <div>
+          <span className="text-[11px] font-bold tracking-wider uppercase text-accent">THÁNG NÀY</span>
+          <h2 className="text-lg font-bold text-text mt-0.5">Đặt hạn mức</h2>
+          <p className="text-xs text-muted mt-0.5">Chọn một danh mục hoặc áp dụng cho tổng chi tiêu toàn diện.</p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+          <div className="space-y-1.5">
+            <label htmlFor="budget-category" className="text-xs font-semibold text-text/80">
+              Phạm vi ngân sách
+            </label>
+            <Dropdown id="budget-category" value={categoryId} onChange={event => setCategoryId(event.target.value)}>
+              <option value="">Tổng chi tiêu</option>
+              {categories.map(category => (
+                <option key={category.id} value={category.id}>{category.name}</option>
+              ))}
+            </Dropdown>
           </div>
-          <div className="budget-progress" role="progressbar" aria-label={`Dự phóng sử dụng ${budget.label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, budget.percent)}><span style={{ width: `${Math.min(100, budget.percent)}%` }} /></div>
-          <div className="budget-card-foot"><span>{budget.percent}% nếu chi đúng kế hoạch</span><span className={budget.overage > 0n ? 'budget-overage' : ''}>{budget.overage > 0n ? `Có thể vượt ${formatVnd(budget.overage)}` : `Dự kiến còn ${formatVnd(budget.remaining)}`}</span></div>
-        </li>
-      ))}</ul>
-    )}
-  </section>
+
+          <div className="space-y-1.5 sm:col-span-1 lg:col-span-2">
+            <label htmlFor="budget-limit" className="text-xs font-semibold text-text/80">
+              Hạn mức (₫)
+            </label>
+            <Input
+              id="budget-limit"
+              inputMode="numeric"
+              placeholder="Ví dụ: 5.000.000"
+              value={limit}
+              onChange={event => setLimit(normalizeVndInput(event.target.value))}
+              required
+            />
+            <AmountInWords id="budget-limit" value={limit} />
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-2">
+          <Button type="submit" variant="primary" disabled={busy || loading} className="w-full sm:w-auto">
+            {busy ? <LoaderCircle size={18} className="animate-spin" aria-hidden="true" /> : <CirclePlus size={17} aria-hidden="true" />}
+            <span>Lưu hạn mức</span>
+          </Button>
+        </div>
+      </form>
+
+      {/* Overview KPI Card */}
+      <div className="p-5 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="w-12 h-12 rounded-xl bg-accent/10 border border-accent/20 text-accent flex items-center justify-center shrink-0">
+            <Gauge size={22} />
+          </div>
+          <div className="space-y-0.5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted">Đã chi / Dự kiến / Tổng khả năng</span>
+            <div className="text-base sm:text-lg font-bold text-text tabular-nums flex flex-wrap items-baseline gap-1.5">
+              <span className="text-rose-500">{formatVnd(spentTotal)}</span>
+              <span className="text-muted text-xs">/</span>
+              <span className="text-amber-500">{formatVnd(forecastTotal)}</span>
+              <span className="text-muted text-xs">/</span>
+              <span className="text-accent">{formatVnd(spentTotal + forecastTotal)}</span>
+            </div>
+            <p className="text-xs text-muted">
+              {transactions.length} khoản thực tế · {plannedExpenses.length} khoản dự kiến
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Month Limits Section */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3 pt-2">
+          <div>
+            <span className="text-[11px] font-bold tracking-wider uppercase text-accent">TỔNG QUAN DANH MỤC</span>
+            <h2 className="text-lg font-bold text-text">Hạn mức của tháng</h2>
+            <p className="text-xs text-muted">Cập nhật theo các khoản chi đã ghi sổ.</p>
+          </div>
+          <IconButton onClick={() => void refresh()} label="Làm mới ngân sách" disabled={loading}>
+            <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
+          </IconButton>
+        </div>
+
+        {loading ? null : budgetCards.length === 0 ? (
+          <div className="text-center py-12 px-4 rounded-2xl border border-dashed border-border/80 bg-surface/50 space-y-3">
+            <div className="w-12 h-12 rounded-full bg-accent/10 text-accent flex items-center justify-center mx-auto">
+              <Target size={24} />
+            </div>
+            <h3 className="text-base font-bold text-text">Chưa đặt ngân sách</h3>
+            <p className="text-xs text-muted max-w-sm mx-auto">
+              Thêm hạn mức đầu tiên để biết mình đã sử dụng bao nhiêu ngân sách tháng này.
+            </p>
+          </div>
+        ) : (
+          <ul className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {budgetCards.map(budget => {
+              const stateColors = {
+                over: {
+                  border: 'border-rose-500/40 hover:border-rose-500/60',
+                  badge: 'bg-rose-500/10 text-rose-500 border border-rose-500/20',
+                  bar: 'bg-rose-500',
+                  text: 'Đã vượt hạn mức',
+                },
+                near: {
+                  border: 'border-amber-500/40 hover:border-amber-500/60',
+                  badge: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20',
+                  bar: 'bg-amber-500',
+                  text: 'Sắp chạm hạn mức',
+                },
+                normal: {
+                  border: 'border-border/80 hover:border-accent/40',
+                  badge: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20',
+                  bar: 'bg-emerald-500',
+                  text: 'Trong hạn mức',
+                },
+              }[budget.state]
+
+              return (
+                <li
+                  key={budget.id}
+                  className={`p-5 rounded-2xl bg-surface border ${stateColors.border} shadow-xs transition-shadow duration-200 space-y-3`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <span className="text-sm font-bold text-text block truncate">{budget.label}</span>
+                      <div className="text-base font-bold text-text tabular-nums">
+                        {formatVnd(budget.projected)}{' '}
+                        <span className="text-xs font-normal text-muted">/ {formatVnd(budget.limitAmount)}</span>
+                      </div>
+                      <p className="text-[11px] text-muted truncate">
+                        Đã chi {formatVnd(budget.spent)} · Dự kiến {formatVnd(budget.planned)}
+                      </p>
+                    </div>
+                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${stateColors.badge}`}>
+                      {stateColors.text}
+                    </span>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div
+                    className="h-2 w-full bg-muted/15 rounded-full overflow-hidden"
+                    role="progressbar"
+                    aria-label={`Dự phóng sử dụng ${budget.label}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.min(100, budget.percent)}
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${stateColors.bar}`}
+                      style={{ width: `${Math.min(100, budget.percent)}%` }}
+                    />
+                  </div>
+
+                  {/* Footer */}
+                  <div className="flex items-center justify-between text-xs text-muted pt-1">
+                    <span>{budget.percent}% nếu chi đúng kế hoạch</span>
+                    <span className={budget.overage > 0n ? 'text-rose-500 font-semibold' : 'text-text/80 font-medium'}>
+                      {budget.overage > 0n
+                        ? `Có thể vượt ${formatVnd(budget.overage)}`
+                        : `Dự kiến còn ${formatVnd(budget.remaining)}`}
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
 }

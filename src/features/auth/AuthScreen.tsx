@@ -1,11 +1,11 @@
-import { Button as CommonButton, Input as CommonInput } from '../../shared/ui/Controls'
 import { useEffect, useState } from 'react'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, WalletCards } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { z } from 'zod'
 import { backendConfigurationError, supabase } from '../../shared/lib/supabase'
+import { Button, IconButton, Input } from '../../shared/ui/Controls'
 
-const credentialsSchema = z.object({ email: z.email(), password: z.string().min(8).max(128) })
+const credentialsSchema = z.object({ email: z.string().email(), password: z.string().min(8).max(128) })
 type AuthMode = 'sign-in' | 'sign-up' | 'reset'
 
 function authErrorMessage(error: unknown) {
@@ -78,67 +78,201 @@ export function AuthScreen() {
       : 'Nhập email đã đăng ký. Chúng tôi sẽ gửi hướng dẫn khôi phục cho bạn.'
 
   return (
-    <main className="auth-page">
-      <div className="auth-layout">
-        <aside className="auth-story" aria-label="Giới thiệu MoneyMate">
-          <Link className="auth-brand" to="/" aria-label="MoneyMate">
-            <span className="auth-brand-mark">M</span>
-            <span>MoneyMate</span>
+    <main className="min-h-screen bg-bg flex items-center justify-center p-4 sm:p-6 lg:p-8">
+      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-2 rounded-3xl overflow-hidden bg-surface border border-border/80 shadow-2xl">
+        {/* Left Branding Story (Desktop) */}
+        <aside className="hidden lg:flex flex-col justify-between p-8 xl:p-10 bg-gradient-to-br from-brand-sage via-[#4a6b5c] to-accent text-white relative overflow-hidden">
+          <div className="absolute -right-16 -top-16 w-64 h-64 rounded-full bg-white/5 blur-2xl pointer-events-none" />
+          <div className="absolute -left-16 -bottom-16 w-64 h-64 rounded-full bg-accent-cyan/10 blur-2xl pointer-events-none" />
+
+          <Link to="/" className="inline-flex items-center gap-3 self-start text-white">
+            <span className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-black text-lg shadow-xs">
+              M
+            </span>
+            <span className="font-extrabold text-xl tracking-tight">MoneyMate</span>
           </Link>
-          <div className="auth-story-copy">
-            <span className="auth-story-kicker"><span /> TÀI CHÍNH RÕ RÀNG, MỖI NGÀY</span>
-            <h2>Hiểu dòng tiền.<br /><em>An tâm từng khoản.</em></h2>
-            <p>Gom thu chi, ngân sách và khoản chia sẻ vào một nơi riêng tư, dễ theo dõi.</p>
-            <div className="auth-benefits">
-              <span><WalletCards size={17} /> Sổ thu chi của riêng bạn</span>
-              <span><ShieldCheck size={17} /> Dữ liệu được bảo vệ theo tài khoản</span>
+
+          <div className="space-y-6 my-auto py-8">
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-bold tracking-wider uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan animate-pulse" />
+              TÀI CHÍNH RÕ RÀNG, MỖI NGÀY
+            </span>
+            <h2 className="text-3xl xl:text-4xl font-extrabold tracking-tight leading-tight">
+              Hiểu dòng tiền.<br />
+              <em className="not-italic text-brand-aqua">An tâm từng khoản.</em>
+            </h2>
+            <p className="text-sm text-white/80 leading-relaxed max-w-md">
+              Gom thu chi, ngân sách và khoản chia sẻ vào một nơi riêng tư, dễ theo dõi.
+            </p>
+            <div className="space-y-2.5 pt-2">
+              <div className="flex items-center gap-3 text-xs font-semibold text-white/90">
+                <span className="w-6 h-6 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                  <WalletCards size={14} />
+                </span>
+                <span>Sổ thu chi của riêng bạn</span>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-semibold text-white/90">
+                <span className="w-6 h-6 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                  <ShieldCheck size={14} />
+                </span>
+                <span>Dữ liệu được bảo vệ theo tài khoản</span>
+              </div>
             </div>
           </div>
-          <span className="auth-story-foot">Một cái nhìn rõ ràng hơn về tiền bạc.</span>
+
+          <span className="text-xs text-white/60">Một cái nhìn rõ ràng hơn về tiền bạc.</span>
         </aside>
 
-        <section className="auth-card" aria-labelledby="auth-title">
-          <div className="auth-card-brand">
-            <span className="auth-brand-mark">M</span>
-            <span>MoneyMate</span>
-          </div>
-          <div className="auth-card-heading">
-            <p className="eyebrow">{mode === 'sign-in' ? 'KHÔNG GIAN TÀI CHÍNH CỦA BẠN' : mode === 'sign-up' ? 'TẠO KHÔNG GIAN RIÊNG' : 'HỖ TRỢ TÀI KHOẢN'}</p>
-            <h1 id="auth-title">{title}</h1>
-            <p>{description}</p>
+        {/* Right Form Card */}
+        <section className="p-6 sm:p-8 lg:p-10 flex flex-col justify-center space-y-6" aria-labelledby="auth-title">
+          {/* Mobile brand header */}
+          <div className="flex items-center gap-2.5 lg:hidden">
+            <span className="w-9 h-9 rounded-xl bg-accent text-white flex items-center justify-center font-extrabold text-base shadow-xs">
+              M
+            </span>
+            <span className="font-extrabold text-lg tracking-tight text-text">MoneyMate</span>
           </div>
 
-          <form onSubmit={submit} noValidate>
-            <div className="auth-field">
-              <label htmlFor="email">Email</label>
-              <div className="auth-input-wrap">
-                <Mail size={18} aria-hidden="true" />
-                <CommonInput id="email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} inputMode="email" placeholder="ten@email.com" required value={email} onChange={event => setEmail(event.target.value)} />
+          <div className="space-y-1">
+            <p className="text-[11px] font-bold tracking-widest uppercase text-accent">
+              {mode === 'sign-in' ? 'KHÔNG GIAN TÀI CHÍNH CỦA BẠN' : mode === 'sign-up' ? 'TẠO KHÔNG GIAN RIÊNG' : 'HỖ TRỢ TÀI KHOẢN'}
+            </p>
+            <h1 id="auth-title" className="text-2xl sm:text-3xl font-extrabold text-text tracking-tight">
+              {title}
+            </h1>
+            <p className="text-xs sm:text-sm text-muted">{description}</p>
+          </div>
+
+          <form onSubmit={submit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label htmlFor="email" className="text-xs font-semibold text-text/80">Email</label>
+              <div className="relative flex items-center">
+                <Mail size={17} className="absolute left-3.5 text-muted pointer-events-none" aria-hidden="true" />
+                <Input
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  inputMode="email"
+                  placeholder="ten@email.com"
+                  required
+                  value={email}
+                  onChange={event => setEmail(event.target.value)}
+                  className="pl-10"
+                />
               </div>
             </div>
-            {mode !== 'reset' && <div className="auth-field">
-              <div className="auth-label-row"><label htmlFor="password">Mật khẩu</label>{mode === 'sign-in' && <CommonButton className="auth-inline-link" type="button" onClick={() => changeMode('reset')}>Quên mật khẩu?</CommonButton>}</div>
-              <div className="auth-input-wrap">
-                <LockKeyhole size={18} aria-hidden="true" />
-                <CommonInput id="password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'} minLength={8} maxLength={128} placeholder="Ít nhất 8 ký tự" required value={password} onChange={event => setPassword(event.target.value)} />
-                <CommonButton className="auth-password-toggle" type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} aria-pressed={showPassword}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</CommonButton>
+
+            {mode !== 'reset' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="password" className="text-xs font-semibold text-text/80">Mật khẩu</label>
+                  {mode === 'sign-in' && (
+                    <button
+                      type="button"
+                      onClick={() => changeMode('reset')}
+                      className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  )}
+                </div>
+                <div className="relative flex items-center">
+                  <LockKeyhole size={17} className="absolute left-3.5 text-muted pointer-events-none" aria-hidden="true" />
+                  <Input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'}
+                    minLength={8}
+                    maxLength={128}
+                    placeholder="Ít nhất 8 ký tự"
+                    required
+                    value={password}
+                    onChange={event => setPassword(event.target.value)}
+                    className="pl-10 pr-10"
+                  />
+                  <IconButton
+                    label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    type="button"
+                    onClick={() => setShowPassword(value => !value)}
+                    className="!w-9 !h-9 absolute right-1 text-muted hover:text-text !border-0 !bg-transparent"
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </IconButton>
+                </div>
+                {mode === 'sign-up' && (
+                  <p className="text-[11px] text-muted">Dùng ít nhất 8 ký tự để bảo vệ tài khoản.</p>
+                )}
               </div>
-              {mode === 'sign-up' && <span className="auth-field-hint">Dùng ít nhất 8 ký tự để bảo vệ tài khoản.</span>}
-            </div>}
-            {mode === 'reset' && <p className="auth-reset-note">Đường dẫn khôi phục sẽ được gửi đến email của bạn nếu tài khoản tồn tại.</p>}
-            <CommonButton className="auth-submit" type="submit" disabled={busy || !supabase}>
+            )}
+
+            {mode === 'reset' && (
+              <p className="text-xs text-muted">
+                Đường dẫn khôi phục sẽ được gửi đến email của bạn nếu tài khoản tồn tại.
+              </p>
+            )}
+
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || !supabase}
+              className="w-full !min-h-[46px] text-base"
+            >
               <span>{busy ? 'Đang xử lý…' : mode === 'sign-in' ? 'Đăng nhập' : mode === 'sign-up' ? 'Tạo tài khoản' : 'Gửi hướng dẫn'}</span>
               {!busy && <ArrowRight size={18} aria-hidden="true" />}
-            </CommonButton>
+            </Button>
           </form>
 
-          {!supabase && <p className="auth-feedback error" role="status">{backendConfigurationError}</p>}
-          {message && <p className={`auth-feedback ${message.startsWith('Kiểm tra email') || message.startsWith('Nếu email') ? 'success' : 'error'}`} role="status">{message}</p>}
+          {!supabase && (
+            <p className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-500 text-xs" role="status">
+              {backendConfigurationError}
+            </p>
+          )}
+          {message && (
+            <p
+              className={`p-3.5 rounded-xl border text-xs font-medium ${
+                message.startsWith('Kiểm tra email') || message.startsWith('Nếu email')
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+              }`}
+              role="status"
+            >
+              {message}
+            </p>
+          )}
 
-          <div className="auth-switch">
-            {mode === 'sign-in' ? <><span>Chưa có tài khoản?</span><CommonButton type="button" onClick={() => changeMode('sign-up')}>Tạo tài khoản mới <ArrowRight size={15} /></CommonButton></> : <><span>{mode === 'sign-up' ? 'Đã có tài khoản?' : 'Bạn nhớ mật khẩu rồi?'}</span><CommonButton type="button" onClick={() => changeMode('sign-in')}>Quay lại đăng nhập</CommonButton></>}
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/40 text-xs">
+            {mode === 'sign-in' ? (
+              <>
+                <span className="text-muted">Chưa có tài khoản?</span>
+                <button
+                  type="button"
+                  onClick={() => changeMode('sign-up')}
+                  className="font-bold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Tạo tài khoản mới</span>
+                  <ArrowRight size={14} />
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="text-muted">{mode === 'sign-up' ? 'Đã có tài khoản?' : 'Bạn nhớ mật khẩu rồi?'}</span>
+                <button
+                  type="button"
+                  onClick={() => changeMode('sign-in')}
+                  className="font-bold text-accent hover:underline cursor-pointer"
+                >
+                  Quay lại đăng nhập
+                </button>
+              </>
+            )}
           </div>
-          <div className="auth-privacy"><ShieldCheck size={15} /><span>Thông tin đăng nhập được truyền trực tiếp qua Supabase Auth.</span></div>
+
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted pt-1">
+            <ShieldCheck size={14} className="text-accent" />
+            <span>Thông tin đăng nhập được truyền trực tiếp qua Supabase Auth.</span>
+          </div>
         </section>
       </div>
     </main>

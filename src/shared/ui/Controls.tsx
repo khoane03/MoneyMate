@@ -6,18 +6,27 @@ type ButtonVariant = 'primary' | 'secondary' | 'icon' | 'danger'
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }
 
 const buttonClass: Record<ButtonVariant, string> = {
-  primary: 'primary-button',
-  secondary: 'secondary-button',
-  icon: 'icon-button',
-  danger: 'confirm-danger-button',
+  primary: 'primary-button min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-brand-sage to-accent text-white font-semibold shadow-xs hover:brightness-105 active:scale-[0.98] inline-flex items-center justify-center gap-2 text-sm transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
+  secondary: 'secondary-button min-h-[44px] px-4 py-2.5 rounded-xl bg-surface hover:bg-accent-soft/40 text-text border border-border font-semibold shadow-xs active:scale-[0.98] inline-flex items-center justify-center gap-2 text-sm transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
+  icon: 'icon-button w-11 h-11 rounded-xl border border-border bg-surface text-text hover:bg-accent-soft/40 active:scale-95 inline-flex items-center justify-center transition-all duration-150 shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
+  danger: 'confirm-danger-button min-h-[44px] px-4 py-2.5 rounded-xl bg-expense hover:bg-expense/90 text-white font-semibold shadow-xs active:scale-[0.98] inline-flex items-center justify-center gap-2 text-sm transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-expense disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
 }
 
 /** Shared button surface; existing class names keep the app's established theme. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant, className = '', ...props }, ref,
 ) {
-  const resolvedClass = variant ? `${buttonClass[variant]} ${className}`.trim() : className
-  return <button ref={ref} className={resolvedClass || undefined} {...props} />
+  const inferredVariant: ButtonVariant =
+    variant ??
+    (className.includes('primary')
+      ? 'primary'
+      : className.includes('danger')
+      ? 'danger'
+      : className.includes('icon')
+      ? 'icon'
+      : 'secondary')
+  const resolvedClass = `${buttonClass[inferredVariant]} ${className}`.trim()
+  return <button ref={ref} className={resolvedClass} {...props} />
 })
 
 export type IconButtonProps = Omit<ButtonProps, 'children' | 'variant'> & { label: string; children: ReactNode }
@@ -28,9 +37,66 @@ export function IconButton({ label, children, ...props }: IconButtonProps) {
 }
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
-  props, ref,
+  { className = '', type, ...props }, ref,
 ) {
-  return <input ref={ref} {...props} />
+  if (type === 'checkbox' || type === 'radio') {
+    return (
+      <input
+        ref={ref}
+        type={type}
+        className={`h-4 w-4 shrink-0 rounded border border-border bg-surface text-accent accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 cursor-pointer ${className}`.trim()}
+        {...props}
+      />
+    )
+  }
+  return <input ref={ref} type={type} className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-border bg-surface text-text placeholder:text-muted/60 focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition text-sm sm:text-base disabled:opacity-50 ${className}`.trim()} {...props} />
+})
+
+type CheckboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & {
+  label: ReactNode
+  description?: ReactNode
+}
+
+/** Accessible, theme-matched checkbox card for light & dark fintech UIs. */
+export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Checkbox(
+  { label, description, className = '', checked, disabled, ...props }, ref,
+) {
+  return (
+    <label
+      className={`group flex items-start gap-3 p-3.5 rounded-2xl border transition-all duration-150 select-none ${
+        disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+      } ${
+        checked
+          ? 'border-accent/50 bg-accent/10 shadow-xs'
+          : 'border-border/80 bg-surface-raised/60 hover:border-accent/35 hover:bg-surface-raised'
+      } ${className}`.trim()}
+    >
+      <span className="relative mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
+        <input
+          ref={ref}
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          className="peer sr-only"
+          {...props}
+        />
+        <span
+          aria-hidden="true"
+          className={`flex h-5 w-5 items-center justify-center rounded-md border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 peer-focus-visible:ring-offset-1 ${
+            checked
+              ? 'border-accent bg-accent text-white shadow-xs'
+              : 'border-border bg-surface text-transparent group-hover:border-accent/60'
+          }`}
+        >
+          <Check size={13} strokeWidth={3} />
+        </span>
+      </span>
+      <span className="min-w-0 flex-1 space-y-0.5">
+        <span className="block text-xs sm:text-sm font-semibold text-text leading-snug">{label}</span>
+        {description && <span className="block text-[11px] text-muted leading-relaxed">{description}</span>}
+      </span>
+    </label>
+  )
 })
 
 type DropdownProps = SelectHTMLAttributes<HTMLSelectElement> & { placeholder?: string }
@@ -258,9 +324,9 @@ export const Dropdown = forwardRef<HTMLSelectElement, DropdownProps>(function Dr
 })
 
 export const Textarea = forwardRef<HTMLTextAreaElement, import('react').TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
-  props, ref,
+  { className = '', ...props }, ref,
 ) {
-  return <textarea ref={ref} {...props} />
+  return <textarea ref={ref} className={`w-full min-h-[88px] px-3.5 py-2.5 rounded-xl border border-border bg-surface text-text placeholder:text-muted/60 focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition text-sm sm:text-base resize-y disabled:opacity-50 ${className}`.trim()} {...props} />
 })
 
 type MenuLinkProps = Omit<LinkProps, 'to'> & {
@@ -273,11 +339,38 @@ type MenuLinkProps = Omit<LinkProps, 'to'> & {
 
 /** Reusable destination row for the More menu and future grouped navigation. */
 export function MenuLink({ to, icon, title, description, tone, className = '', ...props }: MenuLinkProps) {
+  const toneClasses: Record<string, string> = {
+    wallet: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+    loan: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    budget: 'bg-teal-500/10 text-teal-600 dark:text-teal-400',
+    category: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
+    receipt: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+    sharing: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
+    report: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
+    settings: 'bg-slate-500/10 text-slate-600 dark:text-slate-300',
+    notification: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+    admin: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  }
+  const iconToneClass = toneClasses[tone] || 'bg-accent/10 text-accent'
+
   return (
-    <Link to={to} className={`menu-item ${className}`.trim()} {...props}>
-      <span className={`menu-item-icon ${tone}`}>{icon}</span>
-      <span className="menu-item-content"><strong>{title}</strong><small>{description}</small></span>
-      <ChevronRight size={18} className="menu-item-arrow" aria-hidden="true" />
+    <Link
+      to={to}
+      className={`menu-item flex items-center gap-3.5 p-3.5 rounded-2xl bg-surface hover:bg-accent-soft/20 border border-border/70 hover:border-accent/40 shadow-xs hover:shadow-sm transition-all duration-150 active:scale-[0.99] group ${className}`.trim()}
+      {...props}
+    >
+      <span className={`menu-item-icon ${tone} w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${iconToneClass} transition-transform group-hover:scale-105`}>
+        {icon}
+      </span>
+      <span className="menu-item-content flex flex-col flex-1 min-w-0">
+        <strong className="text-sm font-semibold text-text tracking-tight group-hover:text-accent transition-colors truncate">
+          {title}
+        </strong>
+        <small className="text-xs text-muted leading-relaxed line-clamp-1">
+          {description}
+        </small>
+      </span>
+      <ChevronRight size={18} className="menu-item-arrow text-muted/60 group-hover:translate-x-0.5 group-hover:text-accent transition-all shrink-0" aria-hidden="true" />
     </Link>
   )
 }

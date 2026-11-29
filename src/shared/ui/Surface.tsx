@@ -5,7 +5,7 @@ type SurfaceProps = HTMLAttributes<HTMLElement> & {
   children: ReactNode
 }
 
-/** Opaque, readable content surface; do not use this for navigation chrome. */
+/** Opaque, readable content surface with modern fintech elevation */
 export function Surface({
   as: Component = 'div',
   className = '',
@@ -13,8 +13,12 @@ export function Surface({
   ...props
 }: SurfaceProps) {
   return (
-    <Component className={`content-surface ${className}`.trim()} {...props}>
+    <Component
+      className={`content-surface bg-surface border border-border/80 rounded-2xl shadow-xs transition-shadow duration-200 ${className}`.trim()}
+      {...props}
+    >
       {children}
     </Component>
   )
 }
+

@@ -64,48 +64,120 @@ const topics = [
 
 export function GuidePage() {
   return (
-    <section className="guide-page" aria-labelledby="guide-title">
-      <header className="guide-hero">
-        <span className="guide-hero-icon"><BookOpen size={22} aria-hidden="true" /></span>
-        <div>
-          <p className="eyebrow">TRỢ GIÚP MONEYMATE</p>
-          <h1 id="guide-title">Hướng dẫn sử dụng</h1>
-          <p>Những bước cơ bản để ghi chép, chia tiền và theo dõi tài chính của bạn.</p>
+    <section className="space-y-8 max-w-5xl mx-auto pb-12" aria-labelledby="guide-title">
+      {/* Hero Header */}
+      <header className="p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-surface via-surface to-accent/10 border border-border/80 shadow-xs flex items-start gap-4 sm:gap-6">
+        <span className="w-12 h-12 rounded-2xl bg-accent text-white flex items-center justify-center shrink-0 shadow-xs">
+          <BookOpen size={22} aria-hidden="true" />
+        </span>
+        <div className="space-y-1">
+          <p className="text-[11px] font-bold tracking-widest uppercase text-accent">TRỢ GIÚP MONEYMATE</p>
+          <h1 id="guide-title" className="text-2xl sm:text-3xl font-extrabold text-text tracking-tight">
+            Hướng dẫn sử dụng
+          </h1>
+          <p className="text-sm text-muted">
+            Những bước cơ bản để ghi chép, chia tiền và theo dõi tài chính cá nhân của bạn.
+          </p>
         </div>
       </header>
 
-      <section className="guide-start" aria-labelledby="guide-start-title">
-        <header className="guide-section-heading">
-          <span className="guide-section-icon"><ListChecks size={19} aria-hidden="true" /></span>
-          <div><p className="eyebrow">BẮT ĐẦU</p><h2 id="guide-start-title">Thiết lập trong vài bước</h2></div>
-        </header>
-        <ol className="guide-start-list">
+      {/* Getting Started */}
+      <section className="space-y-4" aria-labelledby="guide-start-title">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-lg bg-accent/10 text-accent flex items-center justify-center">
+            <ListChecks size={18} aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-[11px] font-bold tracking-wider uppercase text-accent">BẮT ĐẦU</p>
+            <h2 id="guide-start-title" className="text-lg font-bold text-text">Thiết lập trong vài bước</h2>
+          </div>
+        </div>
+
+        <ol className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {gettingStarted.map((step, index) => (
-            <li key={step.title}>
-              <span className="guide-step-number" aria-hidden="true">{index + 1}</span>
-              <div><h3>{step.title}</h3><p>{step.description}</p><Link to={step.to} className="guide-text-link">{step.action}<ArrowRight size={15} aria-hidden="true" /></Link></div>
+            <li
+              key={step.title}
+              className="p-5 rounded-2xl bg-surface border border-border/80 shadow-xs flex flex-col justify-between space-y-4"
+            >
+              <div className="space-y-2">
+                <span className="w-7 h-7 rounded-full bg-accent/15 text-accent font-extrabold text-xs flex items-center justify-center">
+                  {index + 1}
+                </span>
+                <h3 className="text-sm font-bold text-text">{step.title}</h3>
+                <p className="text-xs text-muted leading-relaxed">{step.description}</p>
+              </div>
+              <Link
+                to={step.to}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline pt-2 border-t border-border/40"
+              >
+                <span>{step.action}</span>
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
             </li>
           ))}
         </ol>
       </section>
 
-      <section className="guide-topics" aria-label="Hướng dẫn các tính năng">
-        {topics.map(({ title, icon: Icon, to, action, details }) => {
-          const topicId = `guide-topic-${to.replace(/[^a-z0-9]+/gi, '-')}`
-          return (
-            <article className="guide-topic-card" key={title} aria-labelledby={topicId}>
-              <header><span className="guide-topic-icon"><Icon size={19} aria-hidden="true" /></span><div><h2 id={topicId}>{title}</h2></div></header>
-              <ul>{details.map(detail => <li key={detail}>{detail}</li>)}</ul>
-              <Link to={to} className="guide-card-link">{action}<ArrowRight size={16} aria-hidden="true" /></Link>
-            </article>
-          )
-        })}
+      {/* Feature Topics */}
+      <section className="space-y-4" aria-label="Hướng dẫn các tính năng">
+        <h2 className="text-lg font-bold text-text">Tính năng chính</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {topics.map(({ title, icon: Icon, to, action, details }) => {
+            const topicId = `guide-topic-${to.replace(/[^a-z0-9]+/gi, '-')}`
+            return (
+              <article
+                key={title}
+                className="p-5 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs flex flex-col justify-between space-y-4 hover:border-accent/40 transition-colors"
+                aria-labelledby={topicId}
+              >
+                <div className="space-y-3">
+                  <header className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
+                      <Icon size={18} aria-hidden="true" />
+                    </span>
+                    <h3 id={topicId} className="text-sm font-bold text-text">
+                      {title}
+                    </h3>
+                  </header>
+                  <ul className="space-y-2 text-xs text-muted leading-relaxed list-disc list-inside">
+                    {details.map(detail => (
+                      <li key={detail} className="pl-1">{detail}</li>
+                    ))}
+                  </ul>
+                </div>
+                <Link
+                  to={to}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline pt-3 border-t border-border/40"
+                >
+                  <span>{action}</span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </article>
+            )
+          })}
+        </div>
       </section>
 
-      <aside className="guide-privacy-note">
-        <span><LockKeyhole size={18} aria-hidden="true" /></span>
-        <p><strong>Riêng tư theo thiết kế.</strong> Ví và giao dịch cá nhân chỉ bạn xem. Khi chia tiền, người khác chỉ thấy những khoản bạn chủ động chia sẻ.</p>
-        <Link to="/settings" className="guide-privacy-link">Cài đặt riêng tư<ArrowRight size={15} aria-hidden="true" /></Link>
+      {/* Privacy Note */}
+      <aside className="p-5 sm:p-6 rounded-2xl bg-accent/5 border border-accent/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <span className="w-9 h-9 rounded-xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+            <LockKeyhole size={18} aria-hidden="true" />
+          </span>
+          <div className="space-y-0.5 text-xs">
+            <p className="font-bold text-text">Riêng tư theo thiết kế</p>
+            <p className="text-muted">
+              Ví và giao dịch cá nhân chỉ bạn xem. Khi chia tiền, người khác chỉ thấy những khoản bạn chủ động chia sẻ.
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/settings"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline shrink-0"
+        >
+          <span>Cài đặt riêng tư</span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </Link>
       </aside>
     </section>
   )
