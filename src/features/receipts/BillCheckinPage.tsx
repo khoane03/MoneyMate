@@ -13,7 +13,6 @@ import { AmountInWords } from '../../shared/ui/AmountInWords'
 import { ImageViewer } from '../../shared/ui/ImageViewer'
 import { deletePrivateImage, getPrivateImageUrl, uploadPrivateImage } from '../../shared/lib/privateMedia'
 
-type Wallet = { id: string; display_name: string }
 type Category = { id: string; name: string }
 type Checkin = { id: string; transaction_id?: string; owner_id?: string; owner_display_name?: string; caption: string; storage_path: string | null; created_at: string; amount_bigint: string; accounting_date: string; image_url: string | null }
 type Group = { id: string; label: string }
@@ -30,7 +29,6 @@ export function BillCheckinPage() {
   const cameraStreamRef = useRef<MediaStream | null>(null)
   const workerRef = useRef<ReceiptOcrWorker | null>(null)
   const [userId, setUserId] = useState('')
-  const [wallets, setWallets] = useState<Wallet[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [recent, setRecent] = useState<Checkin[]>([])
   const [groups, setGroups] = useState<Group[]>([])
@@ -50,7 +48,6 @@ export function BillCheckinPage() {
   const [caption, setCaption] = useState('')
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(todayHcm())
-  const [walletId, setWalletId] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [checkinId, setCheckinId] = useState(() => createUuid())
   const [idempotencyKey, setIdempotencyKey] = useState(() => createUuid())
@@ -62,14 +59,13 @@ export function BillCheckinPage() {
     if (!supabase) { setLoading(false); return }
     setLoading(true)
     const client = supabase
-    const [userResult, walletResult, categoryResult, checkinResult, memberResult] = await Promise.all([
+    const [userResult, categoryResult, checkinResult, memberResult] = await Promise.all([
       client.auth.getUser(),
-      fetchAllPages((from, to) => client.from('wallets').select('id,display_name').eq('status', 'active').order('display_name').range(from, to)),
       fetchAllPages((from, to) => client.from('categories').select('id,name').eq('kind', 'expense').order('name').range(from, to)),
       client.from('personal_bill_checkins').select('id,transaction_id,caption,storage_path,created_at').order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30),
       fetchAllPages((from, to) => client.from('connection_members').select('connection_id,user_id,display_name').order('joined_at').range(from, to)),
     ])
-    if (userResult.error || !userResult.data.user || walletResult.error || categoryResult.error || checkinResult.error || memberResult.error) {
+    if (userResult.error || !userResult.data.user || categoryResult.error || checkinResult.error || memberResult.error) {
       setError(checkinResult.error?.message.includes('personal_bill_checkins') ? 'Cần áp dụng migration 202611080007_personal_bill_checkins trước khi dùng Check-in bill.' : 'Chưa tải được dữ liệu check-in. Kiểm tra kết nối rồi thử lại.')
       setLoading(false)
       return
@@ -88,9 +84,7 @@ export function BillCheckinPage() {
       return { ...row, amount_bigint: tx?.amount_bigint ?? '0', accounting_date: tx?.accounting_date ?? row.created_at.slice(0, 10), image_url: imageUrl }
     }))
     setUserId(ownerId)
-    setWallets((walletResult.data ?? []) as Wallet[])
     setCategories((categoryResult.data ?? []) as Category[])
-    setWalletId(current => current || (walletResult.data ?? [])[0]?.id || '')
     setRecent(hydrated)
     const members = (memberResult.data ?? []) as GroupMember[]
     const grouped = [...new Set(members.map(member => member.connection_id))].map(connectionId => {
@@ -153,7 +147,7 @@ export function BillCheckinPage() {
   }, [cameraActive])
   useEffect(() => () => cameraStreamRef.current?.getTracks().forEach(track => track.stop()), [])
 
-  const canSave = useMemo(() => Boolean(walletId && caption.trim() && amount && !saving && !reading), [walletId, caption, amount, saving, reading])
+  const canSave = useMemo(() => Boolean(caption.trim() && amount && !saving && !reading), [caption, amount, saving, reading])
 
   function rotateRequest() {
     setCheckinId(createUuid())
@@ -234,7 +228,6 @@ export function BillCheckinPage() {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setNotice('')
     if (!supabase || !userId) { setError('Cần đăng nhập để lưu khoản chi.'); return }
-    if (!walletId) { setError('Tạo ví trước khi ghi nhận khoản chi.'); return }
     let total: bigint
     try { total = parseVnd(amount); if (total <= 0n) throw new Error() }
     catch { setError('Nhập số tiền nguyên dương bằng đồng Việt Nam.'); return }
@@ -248,12 +241,12 @@ export function BillCheckinPage() {
       const occurredAt = new Date(`${date}T12:00:00+07:00`).toISOString()
       const rpcName = shareConnectionId ? 'create_shared_personal_bill_checkin' : 'create_personal_bill_checkin'
       const { error: saveError } = await supabase.rpc(rpcName, {
-        p_checkin_id: checkinId, p_wallet_id: walletId, p_amount_bigint: total.toString(),
+        p_checkin_id: checkinId, p_wallet_id: null, p_amount_bigint: total.toString(),
         p_occurred_at: occurredAt, p_accounting_date: date, p_category_id: categoryId || null,
         p_caption: caption.trim(), p_storage_path: storagePath, p_idempotency_key: idempotencyKey,
         ...(shareConnectionId ? { p_connection_id: shareConnectionId } : {}),
       })
-      if (saveError) throw new Error(saveError.message.includes('does not exist') ? 'Cơ sở dữ liệu chưa có migration Check-in bill. Hãy áp dụng migration 202611080007.' : saveError.code === '23514' ? 'Cơ sở dữ liệu chưa nhận dạng định dạng ảnh Cloudinary. Hãy áp dụng migration 202611090003.' : 'Không lưu được khoản chi. Kiểm tra ví, danh mục và thử lại.')
+      if (saveError) throw new Error(saveError.message.includes('does not exist') ? 'Cơ sở dữ liệu chưa có migration Check-in bill. Hãy áp dụng migration 202611080007.' : saveError.code === '23514' ? 'Cơ sở dữ liệu chưa nhận dạng định dạng ảnh Cloudinary. Hãy áp dụng migration 202611090003.' : 'Không lưu được khoản chi. Kiểm tra danh mục và thử lại.')
       setNotice(shareConnectionId ? 'Đã lưu khoản chi và chia sẻ Check-in với nhóm.' : 'Đã lưu check-in thành một khoản chi trong sổ của bạn.')
       if (shareConnectionId) { setFeedConnectionId(shareConnectionId); setFeedRefreshKey(value => value + 1) }
       setFile(null); setCaption(''); setAmount(''); setDate(todayHcm()); setCategoryId(''); setShareConnectionId(''); setProgress({ percent: 0, message: '' })
@@ -298,13 +291,20 @@ export function BillCheckinPage() {
           <div className="bill-checkin-amount-field"><label htmlFor="bill-checkin-amount">Số tiền đã chi</label><div><Input id="bill-checkin-amount" inputMode="numeric" value={amount} onChange={event => { rotateRequest(); setAmount(normalizeVndInput(event.target.value)) }} placeholder="0" required /><span>₫</span></div>{amount && <small>{formatVnd(amount)}</small>}<AmountInWords id="bill-checkin-amount" value={amount}/></div>
           <div className="bill-checkin-field"><label htmlFor="bill-checkin-caption">Sản phẩm / nội dung chi</label><Input id="bill-checkin-caption" value={caption} onChange={event => { rotateRequest(); setCaption(event.target.value) }} maxLength={240} placeholder="Ví dụ: Tai nghe mới, Cà phê sáng…" required /></div>
           <div className="bill-checkin-field"><label htmlFor="bill-checkin-date">Ngày ghi sổ</label><Input id="bill-checkin-date" type="date" value={date} onChange={event => { rotateRequest(); setDate(event.target.value) }} required /></div>
-          <div className="bill-checkin-field"><label htmlFor="bill-checkin-wallet">Trừ từ ví</label><Dropdown id="bill-checkin-wallet" value={walletId} onChange={event => { rotateRequest(); setWalletId(event.target.value) }} required><option value="">Chọn ví</option>{wallets.map(wallet => <option key={wallet.id} value={wallet.id}>{wallet.display_name}</option>)}</Dropdown></div>
           <div className="bill-checkin-field"><label htmlFor="bill-checkin-category">Danh mục</label><Dropdown id="bill-checkin-category" value={categoryId} onChange={event => { rotateRequest(); setCategoryId(event.target.value) }}><option value="">Chưa phân loại</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</Dropdown></div>
-          <div className="bill-checkin-field bill-checkin-share-field"><label htmlFor="bill-checkin-share">Chia sẻ Check-in</label><Dropdown id="bill-checkin-share" value={shareConnectionId} onChange={event => { rotateRequest(); setShareConnectionId(event.target.value) }}><option value="">Không chia sẻ · chỉ mình tôi</option>{groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</Dropdown><small><Share2 size={13} aria-hidden="true"/>{shareConnectionId ? 'Nhóm thấy ảnh, nội dung, ngày và số tiền. Ví và danh mục vẫn riêng tư.' : 'Bạn có thể chọn một nhóm để cùng xem khoảnh khắc chi tiêu.'}</small></div>
+          <div className="bill-checkin-field bill-checkin-share-field"><label htmlFor="bill-checkin-share">Chia sẻ Check-in</label><Dropdown id="bill-checkin-share" value={shareConnectionId} onChange={event => { rotateRequest(); setShareConnectionId(event.target.value) }}><option value="">Không chia sẻ · chỉ mình tôi</option>{groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</Dropdown><small><Share2 size={13} aria-hidden="true"/>{shareConnectionId ? 'Nhóm thấy ảnh, nội dung, ngày và số tiền. Danh mục vẫn riêng tư.' : 'Bạn có thể chọn một nhóm để cùng xem khoảnh khắc chi tiêu.'}</small></div>
           {error && <p className="bill-checkin-message error" role="alert">{error}</p>}
           {notice && <p className="bill-checkin-message success" role="status"><Check size={16}/>{notice}</p>}
-          {!wallets.length && !loading && <p className="bill-checkin-message error">Tạo ví trong “Ví của tôi” trước khi lưu khoản chi.</p>}
-          <Button type="submit" className="bill-checkin-save" disabled={!canSave || !wallets.length}>{saving ? <LoaderCircle className="spin" size={19}/> : <Check size={19}/>}<span>{saving ? 'Đang lưu…' : 'Lưu vào khoản chi'}</span><ChevronRight size={18}/></Button>
+          <Button
+            type="submit"
+            variant="primary"
+            className="w-full !min-h-[48px] !text-base shadow-md"
+            disabled={!canSave}
+          >
+            {saving ? <LoaderCircle className="animate-spin" size={19} /> : <Check size={19} />}
+            <span>{saving ? 'Đang lưu…' : 'Lưu vào khoản chi'}</span>
+            <ChevronRight size={18} />
+          </Button>
         </form>
       </section>
     </div>

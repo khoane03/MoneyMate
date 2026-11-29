@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   BarChart3, Bell, BookOpen, CalendarClock, Camera, FolderTree, HandCoins, Landmark, ScanLine, Settings2,
-  ShieldCheck, Target, User, WalletCards,
+  ShieldCheck, Target, User,
 } from 'lucide-react'
 import { useNotifications } from '../notifications/notificationContext'
 import { profileInitial, useAccountProfile } from '../auth/accountProfile'
@@ -12,7 +12,6 @@ const menuGroups = [
   {
     title: 'QUẢN LÝ TÀI CHÍNH',
     items: [
-      { to: '/wallets', tone: 'wallet', icon: WalletCards, title: 'Ví của tôi', description: 'Quản lý tiền mặt, thẻ ngân hàng, ví điện tử' },
       { to: '/loans', tone: 'loan', icon: Landmark, title: 'Vay & Trả nợ', description: 'Xem đã vay, đã trả và còn nợ theo từng khoản' },
       { to: '/budgets', tone: 'budget', icon: Target, title: 'Hạn mức & Ngân sách', description: 'Kiểm soát chi tiêu tháng theo danh mục' },
       { to: '/planned-expenses', tone: 'budget', icon: CalendarClock, title: 'Khoản chi dự kiến', description: 'Lên kế hoạch khoản sắp chi và xác nhận khi đã chi' },
@@ -49,24 +48,26 @@ export function MoreMenuPage() {
     items: group.items.filter(item => item.to !== '/admin' || isAdmin),
   })).filter(group => group.items.length > 0)
   return (
-    <div className="more-menu-page" aria-labelledby="more-menu-title">
-      <header className="mobile-only-header">
-        <h1 id="more-menu-title">Menu & Tiện ích</h1>
-        <p className="subheading">Truy cập nhanh mọi công cụ quản lý tài chính và cấu hình.</p>
+    <div className="more-menu-page max-w-4xl mx-auto space-y-6" aria-labelledby="more-menu-title">
+      <header className="mobile-only-header pb-2 border-b border-border/50">
+        <h1 id="more-menu-title" className="text-2xl sm:text-3xl font-extrabold tracking-tight text-text">Menu &amp; Tiện ích</h1>
+        <p className="subheading text-xs sm:text-sm text-muted mt-0.5">Truy cập nhanh mọi công cụ quản lý tài chính và cấu hình.</p>
       </header>
-      <section className="menu-profile-card">
-        <div className="menu-avatar">
-          {profile?.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : profile?.displayName ? <span>{profileInitial(profile.displayName)}</span> : <User size={24} aria-hidden="true" />}
+      <section className="menu-profile-card flex items-center gap-4 p-4 sm:p-5 rounded-2xl bg-surface border border-border/80 shadow-xs">
+        <div className="menu-avatar w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-sage to-accent text-white flex items-center justify-center font-bold text-xl shadow-md ring-2 ring-white/20 shrink-0 overflow-hidden">
+          {profile?.avatarUrl ? <img src={profile.avatarUrl} alt="" className="w-full h-full object-cover" /> : profile?.displayName ? <span>{profileInitial(profile.displayName)}</span> : <User size={24} aria-hidden="true" />}
         </div>
-        <div className="menu-profile-info">
-          <strong>{profile?.displayName || 'Tài khoản MoneyMate'}</strong>
-          <span className="menu-profile-badge"><span className="live-dot" /> Thông tin cá nhân chỉ bạn xem</span>
+        <div className="menu-profile-info flex flex-col min-w-0">
+          <strong className="text-base font-bold text-text truncate">{profile?.displayName || 'Tài khoản MoneyMate'}</strong>
+          <span className="menu-profile-badge flex items-center gap-1.5 text-xs text-muted mt-0.5">
+            <span className="live-dot w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.4)]" /> Thông tin cá nhân chỉ bạn xem
+          </span>
         </div>
       </section>
       {visibleGroups.map(group => (
-        <section className="menu-group" key={group.title}>
-          <h2 className="menu-group-title">{group.title}</h2>
-          <nav className="menu-list" aria-label={group.title}>
+        <section className="menu-group space-y-2" key={group.title}>
+          <h2 className="menu-group-title text-[11px] font-bold tracking-wider uppercase text-muted px-2">{group.title}</h2>
+          <nav className="menu-list rounded-2xl bg-surface border border-border/80 divide-y divide-border/50 overflow-hidden shadow-xs sm:bg-transparent sm:border-0 sm:divide-y-0 sm:shadow-none sm:grid sm:grid-cols-2 sm:gap-3" aria-label={group.title}>
             {group.items.map(item => {
               const Icon = item.icon
               const title = item.unread && unreadCount > 0 ? `${item.title} · ${unreadCount} chưa đọc` : item.title
@@ -75,9 +76,9 @@ export function MoreMenuPage() {
           </nav>
         </section>
       ))}
-      <footer className="menu-footer-note">
+      <footer className="menu-footer-note text-center py-6 text-xs text-muted/70 space-y-1">
         <p>MoneyMate PWA • Chuẩn tài chính VND vi-VN</p>
-        <small>Bảo mật riêng tư & Sẵn sàng hoạt động ngoại tuyến</small>
+        <small className="block">Bảo mật riêng tư &amp; Sẵn sàng hoạt động ngoại tuyến</small>
       </footer>
     </div>
   )
