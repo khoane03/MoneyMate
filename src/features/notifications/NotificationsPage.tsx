@@ -66,7 +66,7 @@ export function NotificationsPage() {
           </Link>
         </div>
       ) : (
-        <ul className="space-y-2.5" aria-label={`${notifications.length} thông báo gần đây`}>
+        <ul className="mm-group" aria-label={`${notifications.length} thông báo gần đây`}>
           {notifications.map(item => {
             const isUnread = !item.read_at
             return (

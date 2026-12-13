@@ -26,3 +26,7 @@ pnpm-debug.log*
 .netlify/
 supabase/.temp/
 supabase/.branches/
+
+/ios/
+/playwright-report/
+/test-results/

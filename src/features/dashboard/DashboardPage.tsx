@@ -1,6 +1,7 @@
+import { Surface } from '../../shared/ui/Surface'
 import { TransactionLink } from '../../shared/ui/TransactionLink'
 import { Button as CommonButton } from '../../shared/ui/Controls'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -13,14 +14,17 @@ import {
   CalendarClock,
   RefreshCw,
   ScanLine,
-  ShieldCheck,
+  Zap,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../shared/lib/supabase'
 import { formatVnd } from '../../shared/lib/money'
 import { formatDate } from '../../shared/lib/dateFormat'
 import { fetchAllPages } from '../../shared/lib/pagination'
-import { Surface } from '../../shared/ui/Surface'
+import { fetchCashflow } from '../../shared/lib/cashflow'
+import { currentMonth, monthBounds, groupDays, flowTotals } from '../transactions/ledgerMonth'
+import { MonthControl } from '../transactions/MonthControl'
+import './dashboard.css'
 import { LoadingModal } from '../../shared/ui/LoadingModal'
 import { isIncomeKind, isSpendingKind } from '../../shared/lib/spending'
 import { BankInbox, type InboundBankTransaction } from '../transactions/BankInbox'
@@ -37,7 +41,6 @@ type Transaction = {
   include_in_income?: boolean | null
 }
 type Category = { id: string; name: string; kind: 'income' | 'expense' }
-type Month = { key: string; label: string; income: bigint; expense: bigint }
 type DashboardData = {
   transactions: Transaction[]
   categories: Category[]
@@ -45,27 +48,8 @@ type DashboardData = {
   inbound: InboundBankTransaction[]
 }
 
-const currencyKinds = new Set(['income', 'expense', 'loan_principal_payment'])
-const today = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(
-    new Date(),
-  )
-
-function recentMonths(): Month[] {
-  const now = new Date(`${today()}T12:00:00+07:00`)
-  return Array.from({ length: 6 }, (_, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1)
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-    return {
-      key,
-      label: new Intl.DateTimeFormat('vi-VN', { month: 'short' }).format(date),
-      income: 0n,
-      expense: 0n,
-    }
-  })
-}
-
 export function DashboardPage() {
+  const request = useRef(0)
   const [data, setData] = useState<DashboardData>({
     transactions: [],
     categories: [],
@@ -74,7 +58,7 @@ export function DashboardPage() {
   })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => today().slice(0, 7))
+  const [selectedMonth, setSelectedMonth] = useState(currentMonth)
   const [showBalance, setShowBalance] = useState<boolean>(() => {
     try {
       return localStorage.getItem('mm_show_balance') === 'true'
@@ -103,36 +87,21 @@ export function DashboardPage() {
     const client = supabase
     setLoading(true)
     setError('')
-    const sixMonthsAgo = recentMonths()[0]?.key ?? today().slice(0, 7)
-    const earliestMonth = selectedMonth < sixMonthsAgo ? selectedMonth : sixMonthsAgo
-    const readTransactions = async () => {
-      const all: Transaction[] = []
-      for (let from = 0; ; from += 1000) {
-        const page = await client
-          .from('transactions')
-          .select(
-            'id,kind,amount_bigint,accounting_date,occurred_at,created_at,note,category_id,include_in_income',
-          )
-          .gte('accounting_date', `${earliestMonth}-01`)
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: false })
-          .range(from, from + 999)
-        if (page.error) return { data: null, error: page.error }
-        const rows = (page.data ?? []) as Transaction[]
-        all.push(...rows)
-        if (rows.length < 1000) return { data: all, error: null }
-      }
-    }
+    const id = ++request.current
+    const [first, last] = monthBounds(selectedMonth)
     const [transactions, categories, planned, inbound] = await Promise.all([
-      readTransactions(),
+      fetchCashflow(first, last),
       fetchAllPages((from, to) => client.from('categories').select('id,name,kind')
         .order('kind').order('name').order('id').range(from, to)),
-      client.from('planned_expenses').select('id,amount_bigint,expected_date,status').eq('status', 'planned').gte('expected_date', today()).order('expected_date').limit(50),
+      fetchAllPages((from, to) => client.from('planned_expenses')
+        .select('id,amount_bigint::text,expected_date,status').eq('status', 'planned')
+        .gte('expected_date', first).lte('expected_date', last).order('expected_date').order('id').range(from, to)),
       fetchAllPages((from, to) => client.from('inbound_bank_transactions')
-        .select('id,bank_code,account_number_hint,raw_message,amount_bigint,kind,description,occurred_at,status,suggested_wallet_id,suggested_category_id,matched_transaction_id,created_at')
+        .select('id,bank_code,account_number_hint,raw_message,amount_bigint::text,kind,description,occurred_at,status,suggested_wallet_id,suggested_category_id,matched_transaction_id,created_at')
         .eq('status', 'pending')
         .order('occurred_at', { ascending: false }).range(from, to))
     ])
+    if (id !== request.current) return
     if (transactions.error || categories.error || planned.error) {
       setError('Chưa tải được tổng quan. Kiểm tra mạng rồi thử tải lại.')
     } else {
@@ -157,86 +126,30 @@ export function DashboardPage() {
   }, [refresh])
 
   const summary = useMemo(() => {
-    const months = recentMonths()
-    const monthMap = new Map(months.map((month) => [month.key, month]))
-    const activeMonthKey = selectedMonth || today().slice(0, 7)
-    let income = 0n
-    let expense = 0n
-    let incomeCurrent = 0n
-    let expenseCurrent = 0n
+    const rows = data.transactions.filter(row => row.accounting_date.startsWith(selectedMonth))
+    const { income, expense, incomeCount, expenseCount } = flowTotals(rows)
     const categories = new Map<string, bigint>()
-    for (const transaction of data.transactions) {
-      const amount = BigInt(transaction.amount_bigint)
-      if (isIncomeKind(transaction.kind, transaction.include_in_income)) {
-        income += amount
-        const month = monthMap.get(transaction.accounting_date.slice(0, 7))
-        if (month) month.income += amount
-        if (transaction.accounting_date.startsWith(activeMonthKey))
-          incomeCurrent += amount
-      } else if (isSpendingKind(transaction.kind)) {
-        expense += amount
-        const month = monthMap.get(transaction.accounting_date.slice(0, 7))
-        if (month) month.expense += amount
-        if (transaction.accounting_date.startsWith(activeMonthKey)) {
-          expenseCurrent += amount
-          const categoryName = transaction.kind === 'loan_principal_payment' ? 'Trả nợ' :
-            data.categories.find(
-              (category) => category.id === transaction.category_id,
-            )?.name ?? 'Chưa phân loại'
-          categories.set(
-            categoryName,
-            (categories.get(categoryName) ?? 0n) + amount,
-          )
-        }
-      }
+    const recent = rows.filter(row => isSpendingKind(row.kind) || isIncomeKind(row.kind, row.include_in_income))
+      .sort((a, b) => b.accounting_date.localeCompare(a.accounting_date) || b.created_at.localeCompare(a.created_at))
+    for (const row of recent) {
+      if (!isSpendingKind(row.kind)) continue
+      const name = row.kind === 'loan_principal_payment' ? 'Trả nợ'
+        : data.categories.find(category => category.id === row.category_id)?.name ?? 'Khác'
+      categories.set(name, (categories.get(name) ?? 0n) + BigInt(row.amount_bigint))
     }
-    const maxFlow =
-      months.reduce(
-        (max, month) => (month.income > max ? month.income : max),
-        0n,
-      ) >
-      months.reduce(
-        (max, month) => (month.expense > max ? month.expense : max),
-        0n,
-      )
-        ? months.reduce(
-            (max, month) => (month.income > max ? month.income : max),
-            0n,
-          )
-        : months.reduce(
-            (max, month) => (month.expense > max ? month.expense : max),
-            0n,
-          )
-    const topCategories = [...categories]
-      .sort((a, b) =>
-        a[1] > b[1] ? -1 : a[1] < b[1] ? 1 : a[0].localeCompare(b[0], 'vi'),
-      )
-      .slice(0, 4)
-    return {
-      months,
-      currentMonthKey: activeMonthKey,
-      income,
-      expense,
-      incomeCurrent,
-      expenseCurrent,
-      topCategories,
-      maxFlow,
-    }
+    const topCategories = [...categories].sort((a,b) => a[1] === b[1] ? a[0].localeCompare(b[0], 'vi') : a[1] > b[1] ? -1 : 1)
+    const days = groupDays(recent).reverse()
+    const peak = days.reduce((max, day) => day.expense > max ? day.expense : max, 0n)
+    return { incomeCurrent: income, expenseCurrent: expense, incomeCount, expenseCount, recent, topCategories, days, peak }
   }, [data, selectedMonth])
 
-  const todayMonthKey = today().slice(0, 7)
-  const isCurrentMonthSelected = selectedMonth === todayMonthKey
+  const isCurrentMonthSelected = selectedMonth === currentMonth()
   const currentMonthLabel = new Intl.DateTimeFormat('vi-VN', {
-    month: 'long',
+    timeZone: 'Asia/Ho_Chi_Minh', month: 'long',
     year: 'numeric',
   }).format(new Date(`${selectedMonth}-01T12:00:00+07:00`))
   const monthNet = summary.incomeCurrent - summary.expenseCurrent
-  const hasFinancialData =
-    data.transactions.length > 0 || data.planned.length > 0
-  const upcomingPlanned = data.planned.filter(item => {
-    const difference = (new Date(`${item.expected_date}T12:00:00+07:00`).getTime() - new Date(`${today()}T12:00:00+07:00`).getTime()) / 86_400_000
-    return difference >= 0 && difference <= 30
-  })
+  const upcomingPlanned = data.planned.filter(item => item.expected_date.startsWith(selectedMonth))
   const upcomingPlannedTotal = upcomingPlanned.reduce((sum, item) => sum + BigInt(item.amount_bigint), 0n)
 
   return (
@@ -247,7 +160,7 @@ export function DashboardPage() {
           <p className="eyebrow text-[11px] font-bold tracking-wider text-muted uppercase">TÀI CHÍNH CỦA BẠN</p>
           <h1 id="dashboard-title" className="text-2xl sm:text-3xl font-extrabold tracking-tight text-text">Tổng quan</h1>
           <p className="subheading text-xs sm:text-sm text-muted mt-0.5">
-            Dòng tiền cá nhân, chuẩn kế toán VND và cập nhật trực tiếp từ sổ giao dịch.
+            Thu chi và giao dịch trong {currentMonthLabel}.
           </p>
         </div>
         <div className="dashboard-actions flex items-center gap-2.5">
@@ -285,32 +198,12 @@ export function DashboardPage() {
         </div>
       )}
 
-      {!hasFinancialData && !loading && !error ? (
-        <div className="dashboard-welcome p-8 sm:p-12 rounded-3xl bg-surface border border-border/80 text-center flex flex-col items-center justify-center max-w-lg mx-auto shadow-sm">
-          <div className="welcome-mark w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-sage to-accent text-white flex items-center justify-center mb-4 shadow-md ring-4 ring-white/20">
-            <CirclePlus size={32} />
-          </div>
-          <p className="eyebrow text-xs font-bold tracking-wider uppercase text-muted mb-1">BẮT ĐẦU TỪ ĐÂY</p>
-          <h2 className="text-xl sm:text-2xl font-bold text-text mb-2">Ghi chép thu chi đầu tiên</h2>
-          <p className="text-sm text-muted mb-6 leading-relaxed">
-            Ghi lại khoản thu nhập hoặc chi tiêu đầu tiên để bắt đầu theo dõi dòng tiền, ngân sách và công nợ của bạn.
-          </p>
-          <TransactionLink
-            className="primary-button !min-h-[44px] px-5 text-sm font-bold flex items-center gap-2 shadow-md active:scale-95 transition-all text-white"
-            to="/transactions?action=new"
-            aria-label="Ghi giao dịch đầu tiên"
-            title="Ghi giao dịch đầu tiên"
-          >
-            <CirclePlus size={18} aria-hidden="true" />
-            <span>Ghi giao dịch ngay</span>
-          </TransactionLink>
-        </div>
-      ) : (
-        <>
+      <MonthControl value={selectedMonth} onChange={setSelectedMonth} />
+      {!error && <>
           {/* Monthly Cashflow Overview Hero Card */}
           <section
             className="balance-overview-card relative overflow-hidden rounded-3xl p-5 sm:p-7 bg-gradient-to-br from-brand-sage via-[#0f766e] to-accent text-white shadow-xl shadow-accent/15 border border-white/20"
-            aria-label="Tổng quan dòng tiền tháng này"
+            aria-label={`Tổng quan dòng tiền ${currentMonthLabel}`}
           >
             <div className="card-top-row relative z-10 flex flex-wrap items-center justify-between gap-2.5 mb-4">
               <div className="card-brand-tag flex items-center gap-2">
@@ -318,19 +211,6 @@ export function DashboardPage() {
                 <span className="card-brand-label text-[10px] tracking-widest font-bold uppercase text-white/90">DÒNG TIỀN {currentMonthLabel}</span>
               </div>
               <div className="flex items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold backdrop-blur-md transition-all cursor-pointer">
-                  <CalendarClock size={13} aria-hidden="true" />
-                  <input
-                    type="month"
-                    value={selectedMonth}
-                    max={todayMonthKey}
-                    aria-label="Chọn tháng xem dòng tiền"
-                    onChange={event => {
-                      if (event.target.value) setSelectedMonth(event.target.value)
-                    }}
-                    className="bg-transparent text-white text-xs font-semibold focus:outline-none cursor-pointer [color-scheme:dark]"
-                  />
-                </label>
                 <CommonButton
                   type="button"
                   className="privacy-toggle-btn inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold backdrop-blur-md active:scale-95 transition-all"
@@ -369,8 +249,7 @@ export function DashboardPage() {
                   Chi: {showBalance ? formatVnd(summary.expenseCurrent) : '•••••• ₫'}
                 </span>
                 <span className="card-security-badge inline-flex items-center gap-1.5">
-                  <ShieldCheck size={14} aria-hidden="true" />
-                  Bảo mật cấp RLS
+                  {summary.recent.length} giao dịch
                 </span>
               </div>
             </div>
@@ -398,13 +277,17 @@ export function DashboardPage() {
           />
 
           {/* Quick Action Navigation Bar */}
-          <section className="quick-actions-bar grid grid-cols-3 sm:grid-cols-5 gap-2.5 sm:gap-3" aria-label="Thao tác nhanh">
+          <section className="quick-actions-bar grid grid-cols-3 sm:grid-cols-6 gap-2.5 sm:gap-3" aria-label="Thao tác nhanh">
             <TransactionLink to="/transactions?action=new" className="quick-action-item bg-surface hover:bg-accent-soft/30 border border-border/80 hover:border-accent/40 rounded-2xl p-3 flex flex-col items-center justify-center text-center gap-2 shadow-2xs hover:shadow-sm active:scale-95 transition-all group">
               <div className="quick-action-circle income w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-transform group-hover:scale-110">
                 <CirclePlus size={20} />
               </div>
               <span className="text-xs font-semibold text-text group-hover:text-accent transition-colors">Thu / Chi</span>
             </TransactionLink>
+            <Link to="/bill-checkin" className="quick-action-item bg-surface border border-border/80 rounded-2xl p-3 flex flex-col items-center justify-center gap-2">
+              <span className="quick-action-circle w-11 h-11 rounded-xl bg-accent-soft text-accent flex items-center justify-center"><Zap size={20} /></span>
+              <span className="text-xs font-semibold text-text">Ghi nhanh</span>
+            </Link>
             <Link to="/receipts" className="quick-action-item bg-surface hover:bg-accent-soft/30 border border-border/80 hover:border-accent/40 rounded-2xl p-3 flex flex-col items-center justify-center text-center gap-2 shadow-2xs hover:shadow-sm active:scale-95 transition-all group">
               <div className="quick-action-circle receipt w-11 h-11 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center transition-transform group-hover:scale-110">
                 <ScanLine size={20} />
@@ -450,7 +333,7 @@ export function DashboardPage() {
                     ? formatVnd(summary.incomeCurrent)
                     : '•••••••• ₫'}
               </strong>
-              <small className="text-[11px] text-muted/80 mt-1 truncate">{currentMonthLabel}</small>
+              <small className="text-[11px] text-muted/80 mt-1 truncate">{summary.incomeCount} giao dịch</small>
             </Surface>
 
             <Surface as="article" className="metric-card p-4 sm:p-5 flex flex-col justify-between">
@@ -458,13 +341,13 @@ export function DashboardPage() {
                 <span className="metric-icon wallet-mini w-7 h-7 rounded-lg bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
                   <CalendarClock size={16} />
                 </span>
-                <span>Dự kiến 30 ngày</span>
+                <span>Dự kiến tháng</span>
               </div>
               <strong className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-text tabular-nums mt-3 break-words">
                 {loading ? '—' : showBalance ? formatVnd(upcomingPlannedTotal) : '•••••••• ₫'}
               </strong>
               <small className="text-[11px] text-accent font-medium mt-1 truncate hover:underline">
-                <Link to="/planned-expenses">{upcomingPlanned.length} khoản sắp tới</Link>
+                <Link to="/planned-expenses">{upcomingPlanned.length} khoản dự kiến</Link>
               </small>
             </Surface>
 
@@ -482,7 +365,7 @@ export function DashboardPage() {
                     ? formatVnd(summary.expenseCurrent)
                     : '•••••••• ₫'}
               </strong>
-              <small className="text-[11px] text-muted/80 mt-1 truncate">{currentMonthLabel}</small>
+              <small className="text-[11px] text-muted/80 mt-1 truncate">{summary.expenseCount} giao dịch</small>
             </Surface>
 
             <Surface as="article" className="metric-card p-4 sm:p-5 flex flex-col justify-between">
@@ -513,87 +396,19 @@ export function DashboardPage() {
           </div>
 
           <div className="dashboard-panels grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
-            {/* Cashflow Bar Chart */}
-            <article className="dashboard-panel cashflow-panel lg:col-span-7 bg-surface border border-border/80 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col justify-between">
-              <header className="panel-heading flex items-start justify-between gap-3 mb-4">
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-text tracking-tight">Dòng tiền sáu tháng</h2>
-                  <p className="text-xs text-muted mt-0.5">So sánh thu và chi thực tế</p>
-                </div>
-                <Link to="/reports" className="panel-link inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline">
-                  Báo cáo chi tiết <ChevronRight size={15} />
-                </Link>
-              </header>
-
-              {loading ? (
-                <div className="chart-loading py-12 text-center text-xs text-muted animate-pulse" aria-live="polite">
-                  Đang tổng hợp dữ liệu…
-                </div>
-              ) : summary.months.every(
-                  (month) => month.income === 0n && month.expense === 0n,
-                ) ? (
-                <div className="chart-empty py-12 text-center text-xs text-muted">
-                  Chưa có giao dịch thu hoặc chi trong sáu tháng này.
-                </div>
-              ) : (
-                <div
-                  className="flow-chart h-44 flex items-end justify-between gap-2 sm:gap-4 px-2 pt-4 pb-1 border-b border-border/70"
-                  role="img"
-                  aria-label="Biểu đồ cột dòng tiền trong sáu tháng. Cột xanh là thu nhập, cột đỏ là chi tiêu."
-                >
-                  {summary.months.map((month) => {
-                    const incomeHeight =
-                      summary.maxFlow > 0n
-                        ? Math.max(
-                            Number((month.income * 100n) / summary.maxFlow),
-                            month.income > 0n ? 4 : 0,
-                          )
-                        : 0
-                    const expenseHeight =
-                      summary.maxFlow > 0n
-                        ? Math.max(
-                            Number((month.expense * 100n) / summary.maxFlow),
-                            month.expense > 0n ? 4 : 0,
-                          )
-                        : 0
-                    const isCurrent = month.key === summary.currentMonthKey
-                    return (
-                      <div
-                        className={`flow-month flex-1 flex flex-col items-center justify-end h-full gap-2 ${isCurrent ? 'font-bold' : ''}`}
-                        key={month.key}
-                        aria-label={`${month.label}: thu ${formatVnd(month.income)}, chi ${formatVnd(month.expense)}`}
-                      >
-                        <div className="flow-bars w-full flex items-end justify-center gap-1 h-32">
-                          <span
-                            className="flow-bar income-bar w-2.5 sm:w-4 rounded-t bg-accent-cyan transition-all duration-300"
-                            style={{ height: `${incomeHeight}%` }}
-                            title={`Thu ${formatVnd(month.income)}`}
-                          />
-                          <span
-                            className="flow-bar expense-bar w-2.5 sm:w-4 rounded-t bg-accent transition-all duration-300"
-                            style={{ height: `${expenseHeight}%` }}
-                            title={`Chi ${formatVnd(month.expense)}`}
-                          />
-                        </div>
-                        <span className={`flow-month-label text-[11px] truncate ${isCurrent ? 'text-accent font-bold' : 'text-muted'}`}>
-                          {month.label}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-
-              <div className="chart-legend flex items-center justify-center gap-6 mt-4 pt-3 border-t border-border/50 text-xs text-muted">
-                <span className="flex items-center gap-2">
-                  <i className="legend-dot income-dot w-2.5 h-2.5 rounded-full bg-accent-cyan" />
-                  Thu nhập: {showBalance ? formatVnd(summary.income) : '•••••••• ₫'}
-                </span>
-                <span className="flex items-center gap-2">
-                  <i className="legend-dot expense-dot w-2.5 h-2.5 rounded-full bg-accent" />
-                  Chi tiêu: {showBalance ? formatVnd(summary.expense) : '•••••••• ₫'}
-                </span>
-              </div>
+            <article className="dashboard-panel daily-chart lg:col-span-7 bg-surface border border-border/80 rounded-2xl p-5 sm:p-6">
+              <h2 className="text-base sm:text-lg font-bold">Chi tiêu theo ngày</h2>
+              <p className="text-xs text-muted">{currentMonthLabel} · {summary.expenseCount} khoản chi</p>
+              {summary.peak === 0n ? <p className="text-sm text-muted py-10">Chưa có khoản chi.</p> :
+                <div className="daily-bars" tabIndex={0} role="region" aria-label="Chi tiêu theo ngày, cuộn ngang để xem thêm">
+                  {summary.days.filter(day => day.expense > 0n).map(day =>
+                    <div key={day.date} className="daily-bar">
+                      <b>{showBalance ? formatVnd(day.expense) : '•••• ₫'}</b>
+                      <div><i style={{ height: showBalance ? String(Number(day.expense * 1000n / summary.peak) / 10) + '%' : '40%' }} /></div>
+                      <span>{formatDate(day.date).slice(0,5)}</span>
+                    </div>
+                  )}
+                </div>}
             </article>
 
             {/* Category Breakdown */}
@@ -617,13 +432,13 @@ export function DashboardPage() {
               ) : (
                 <ul className="category-summary space-y-3.5 my-auto">
                   {summary.topCategories.map(([name, amount]) => {
-                    const percentage = Number((amount * 100n) / (summary.topCategories[0]?.[1] ?? amount))
+                    const percentage = summary.expenseCurrent > 0n ? Number((amount * 100n) / summary.expenseCurrent) : 0
                     return (
                       <li key={name} className="space-y-1.5">
                         <div className="category-row flex items-center justify-between text-xs sm:text-sm">
                           <span className="font-medium text-text truncate pr-2">{name}</span>
                           <strong className="font-semibold text-text tabular-nums shrink-0">
-                            {showBalance ? formatVnd(amount) : '•••••• ₫'}
+                            {showBalance ? String(percentage) + '% · ' + formatVnd(amount) : '•••••• ₫'}
                           </strong>
                         </div>
                         <div className="category-track w-full h-2 rounded-full bg-border/40 overflow-hidden">
@@ -646,16 +461,14 @@ export function DashboardPage() {
                   <h2 className="text-base sm:text-lg font-bold text-text tracking-tight">Giao dịch gần đây</h2>
                   <p className="text-xs text-muted mt-0.5">Các khoản ghi nhận mới nhất</p>
                 </div>
-                <Link to="/transactions" className="panel-link inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline">
+                <Link to={`/transactions?month=${selectedMonth}`} className="panel-link inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline">
                   Tất cả giao dịch <ChevronRight size={15} />
                 </Link>
               </header>
 
               {loading ? (
                 <div className="chart-loading py-10 text-center text-xs text-muted animate-pulse">Đang tải giao dịch…</div>
-              ) : data.transactions.filter((transaction) =>
-                  currencyKinds.has(transaction.kind),
-                ).length === 0 ? (
+              ) : summary.recent.length === 0 ? (
                 <div className="activity-empty py-12 flex flex-col items-center justify-center text-center gap-3">
                   <span className="empty-icon w-12 h-12 rounded-2xl bg-accent-soft/40 text-accent flex items-center justify-center">
                     <CirclePlus size={24} />
@@ -676,10 +489,7 @@ export function DashboardPage() {
                 </div>
               ) : (
                 <ul className="activity-list divide-y divide-border/60">
-                  {data.transactions
-                    .filter((transaction) =>
-                      currencyKinds.has(transaction.kind) || isIncomeKind(transaction.kind, transaction.include_in_income),
-                    )
+                  {summary.recent
                     .slice(0, 6)
                     .map((transaction) => {
                       const isIncome = isIncomeKind(transaction.kind, transaction.include_in_income)
@@ -690,7 +500,7 @@ export function DashboardPage() {
                         )?.name ??
                         (isIncome
                           ? 'Thu nhập'
-                          : 'Chưa phân loại')
+                          : 'Khác')
                       return (
                         <li
                           key={transaction.id}
@@ -736,8 +546,7 @@ export function DashboardPage() {
               )}
             </article>
           </div>
-        </>
-      )}
+        </>}
     </section>
   )
 }

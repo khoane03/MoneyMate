@@ -566,7 +566,7 @@ export function ReceiptsPage() {
           </div>
         ) : (
           <>
-            <ul className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <ul className="mm-group">
               {records.map(record => (
                 <ReceiptHistoryRow key={record.id} receipt={record} />
               ))}

@@ -1,0 +1,57 @@
+.ledger-month,.ledger-search,.ledger-month label,.ledger-controls,.ledger-detail,.flow-figures,.flow-figures span,.ledger-day h2,.ledger-page .field-group>label,.ledger-page .kind-option {
+  display:flex; align-items:center; gap:.5rem;
+}
+.ledger-month,.ledger-search {
+  width:fit-content; max-width:100%; padding:4px; background:var(--surface-raised);
+  border:1px solid var(--border); border-radius:1.2rem;
+}
+.ledger-month {flex-wrap:wrap; justify-content:center;gap:2px}
+.ledger-month button,.amount-hints button {
+  height:44px; min-width:44px; border:0; background:var(--accent-soft); color:var(--accent);
+  display:grid; place-items:center; border-radius:1rem; cursor:pointer; font-weight:650; font-size:.82rem;
+}
+.ledger-month button:disabled {opacity:.4;cursor:default}
+.ledger-month .ledger-today {padding-inline:.65rem}
+.ledger-month label {padding-inline:6px; color:var(--accent)}
+.ledger-month input,.ledger-search input {width:9rem; max-width:100%; min-width:0; padding:0; background:transparent; border:0; color:var(--text); font-size:.9rem; font-weight:600;}
+.ledger-controls,.ledger-day header,.ledger-totals {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px}
+.ledger-search {color:var(--muted); flex:1 1 16rem; padding-inline:14px; min-height:52px}
+.ledger-search input {flex:1; width:auto; font-weight:400}
+.ledger-totals,.ledger-detail {padding:1rem; background:var(--accent-soft); border-radius:1.25rem}
+.ledger-day h2,.ledger-totals h2 {font-size:.95rem; font-weight:700}
+.flow-figures {flex-wrap:wrap; gap:.4rem 1rem; font-size:.82rem; font-variant-numeric:tabular-nums; font-weight:650}
+.flow-figures span:first-child {color:var(--muted); font-weight:500}
+.ledger-days {display:grid; gap:1.25rem;min-width:0; grid-template-columns:minmax(0,1fr)}
+.ledger-day {border:1px solid var(--border); border-radius:1.35rem; background:var(--surface-raised); overflow:hidden}
+.ledger-day header {padding:16px; background:var(--surface)}
+.ledger-day .tx-list-item {box-shadow:none; border:none; background:transparent; border-radius:0; padding:14px 16px; border-top:1px solid var(--border)}
+.ledger-day .tx-list-item[data-neutral=true] b,.ledger-day .tx-list-item[data-neutral=true] span:first-child {color:var(--muted); background:transparent; border-color:var(--border)}
+.ledger-day .tx-list-item b {overflow-wrap:anywhere}
+.ledger-detail {gap:1rem; color:var(--accent); font-size:.8rem}
+.ledger-detail strong {display:block; font-size:1.4rem; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.ledger-page .field-group>label svg {color:var(--accent)}
+.ledger-page .kind-option {justify-content:center; min-height:44px}
+.ledger-page .field-group:has(.big-amount-input) {padding:14px; background:var(--surface); border-radius:18px; min-width:0}
+.ledger-page .amount-in-words {font-size:.87rem; line-height:1.5; color:var(--text)}
+.amount-hints {display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.amount-hints button {padding:0 .8rem; border-radius:999px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; max-width:100%}
+@media (max-width:560px) {
+  .ledger-day .tx-list-item {flex-wrap:wrap; gap:.4rem; padding:12px}
+  .ledger-day .tx-list-item>div:first-child {flex-basis:100%}
+  .ledger-day .tx-list-item>div:last-child {width:100%; justify-content:space-between; padding-inline-start:3.2rem}
+  .ledger-day .tx-list-item>div:last-child b {min-width:0}
+  .ledger-day .tx-list-item button {flex-shrink:0}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .amount-hints button,.ledger-month button,.ledger-day .tx-list-item {transition:transform .17s ease,background-color .17s ease}
+  .amount-hints button:active,.ledger-month button:active {transform:scale(.95)}
+  .ledger-day .tx-list-item:hover {background:var(--accent-soft)}
+  .ledger-detail,.amount-hints button,.ledger-day {animation:ledger-reveal .2s ease-out}
+  @keyframes ledger-reveal {from {opacity:0; transform:translateY(4px)}}
+}
+.ledger-month label { position:relative; min-height:44px; font-weight:600; font-size:.9rem; color:var(--text); }
+.ledger-month label:focus-within { outline:2px solid var(--accent); border-radius:10px; }
+.ledger-month input:not(:focus) { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.ledger-month label:focus-within span { display:none; }
+.ledger-month input::-webkit-calendar-picker-indicator { cursor:pointer; }
+.ledger-month input:not(:focus)::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; }

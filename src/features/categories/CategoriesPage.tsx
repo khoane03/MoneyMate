@@ -186,7 +186,7 @@ function CategoryGroup({
           </p>
         </div>
       ) : (
-        <ul className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+        <ul className="mm-group max-h-[420px] overflow-y-auto">
           {rows.map(category => (
             <li
               key={category.id}

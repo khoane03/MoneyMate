@@ -26,6 +26,7 @@ const DashboardPage = lazy(() => import('../features/dashboard/DashboardPage').t
 const TransactionsPage = lazy(() => import('../features/transactions/TransactionsPage').then(module => ({ default: module.TransactionsPage })))
 const SharingPage = lazy(() => import('../features/sharing/SharingPage').then(module => ({ default: module.SharingPage })))
 const ReceiptsPage = lazy(() => import('../features/receipts/ReceiptsPage').then(module => ({ default: module.ReceiptsPage })))
+const BankInboxPage = lazy(() => import('../features/transactions/BankInboxPage'))
 const BillCheckinPage = lazy(() => import('../features/receipts/BillCheckinPage').then(module => ({ default: module.BillCheckinPage })))
 const AdminPage = lazy(() => import('../features/admin/AdminPage').then(module => ({ default: module.AdminPage })))
 const ReportsPage = lazy(() => import('../features/reports/ReportsPage').then(module => ({ default: module.ReportsPage })))
@@ -115,7 +116,7 @@ export default function App() {
       {/* Desktop Persistent Sidebar */}
       <GlassSurface as="aside" className="sidebar hidden md:flex fixed inset-y-0 left-0 w-64 lg:w-72 bg-surface/95 border-r border-border/80 p-6 flex-col z-30 shadow-xs">
         <NavLink to="/" className="brand flex items-center gap-3 text-xl font-bold tracking-tight text-text group">
-          <span className="brand-mark w-10 h-10 rounded-2xl bg-gradient-to-br from-brand-sage to-accent text-white flex items-center justify-center text-lg font-bold shadow-md shadow-brand-sage/20 ring-1 ring-white/20 group-hover:scale-105 transition-transform">M</span>
+          <img src="/icon.svg" alt="" className="brand-mark w-10 h-10 rounded-2xl bg-gradient-to-br from-brand-sage to-accent text-white flex items-center justify-center text-lg font-bold shadow-md shadow-brand-sage/20 ring-1 ring-white/20 group-hover:scale-105 transition-transform" />
           <div className="flex flex-col">
             <span className="leading-tight">MoneyMate</span>
             <span className="text-[10px] text-muted font-normal tracking-normal">Quản lý tài chính cá nhân</span>
@@ -169,6 +170,7 @@ export default function App() {
             <Route path="/transactions" element={<TransactionsPage />} />
             <Route path="/sharing" element={<SharingPage />} />
             <Route path="/receipts" element={<ReceiptsPage />} />
+            <Route path="/bank-inbox" element={<BankInboxPage />} />
             <Route path="/bill-checkin" element={<BillCheckinPage />} />
             <Route path="/admin" element={adminAccess === 'allowed' ? <AdminPage /> : adminAccess === 'checking' ? <p className="data-status py-8 text-center text-muted" role="status">Đang kiểm tra quyền truy cập…</p> : <Navigate to="/" replace />} />
             <Route path="/reports" element={<ReportsPage />} />
@@ -193,7 +195,7 @@ export default function App() {
         </PageContainer>
       </main>
 
-      {!composing && displayedLocation.pathname !== '/bill-checkin' && (
+      {!composing && !['/', '/bill-checkin', '/bank-inbox'].includes(displayedLocation.pathname) && (
         <TransactionLink
           to="/transactions?action=new"
           className="quick-entry-fab fixed right-4 bottom-[calc(76px+env(safe-area-inset-bottom))] md:bottom-8 md:right-8 z-30 inline-flex items-center gap-2 bg-gradient-to-r from-brand-sage to-accent text-white px-4 py-3 rounded-full font-semibold shadow-lg shadow-accent/25 hover:shadow-xl hover:scale-105 active:scale-95 transition-all focus-visible:outline-2 focus-visible:outline-accent"

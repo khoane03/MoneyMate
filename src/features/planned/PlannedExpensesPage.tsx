@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, CheckCircle2, CirclePlus, CloudOff, History, LoaderCircle, Pencil, RotateCcw, XCircle } from 'lucide-react'
+import '../budgets/planning.css'
+import { fetchAllPages } from '../../shared/lib/pagination'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CalendarDays, SkipForward, Tag, CalendarClock, CheckCircle2, CirclePlus, CloudOff, History, LoaderCircle, Pencil, RotateCcw, XCircle } from 'lucide-react'
 import { supabase } from '../../shared/lib/supabase'
 import { formatVnd, normalizeVndInput, parseVnd } from '../../shared/lib/money'
 import { formatDate } from '../../shared/lib/dateFormat'
@@ -14,6 +16,7 @@ type FormState = { note: string; amount: string; expectedDate: string; categoryI
 const emptyForm = (): FormState => ({ note: '', amount: '', expectedDate: hcmDate(), categoryId: '', reminderDays: '1' })
 
 export function PlannedExpensesPage() {
+  const editor = useRef<HTMLDetailsElement>(null)
   const confirm = useConfirm()
   const [userId, setUserId] = useState('')
   const [rows, setRows] = useState<PlannedExpense[]>([])
@@ -33,8 +36,9 @@ export function PlannedExpensesPage() {
     if (!supabase) { setLoading(false); setError('Chưa cấu hình kết nối Supabase.'); return }
     setLoading(true); setError('')
     const client = supabase
-    const auth = await client.auth.getUser()
-    const ownerId = auth.data.user?.id ?? ''
+    const ownerId = navigator.onLine
+      ? (await client.auth.getUser()).data.user?.id
+      : (await client.auth.getSession()).data.session?.user.id
     if (!ownerId) { setLoading(false); setError('Bạn cần đăng nhập để xem khoản chi dự kiến.'); return }
     if (!navigator.onLine) {
       setUserId(ownerId)
@@ -44,8 +48,8 @@ export function PlannedExpensesPage() {
     }
     await flushPlannedExpenseOutbox(ownerId)
     const [plans, categoryResult, pending] = await Promise.all([
-      client.from('planned_expenses').select('id,amount_bigint::text,expected_date,category_id,wallet_id,note,reminder_days,status,converted_transaction_id,version,created_at,updated_at').order('expected_date').order('id'),
-      client.from('categories').select('id,name').eq('kind', 'expense').order('name'),
+      fetchAllPages((from, to) => client.from('planned_expenses').select('id,amount_bigint::text,expected_date,category_id,wallet_id,note,reminder_days,status,converted_transaction_id,version,created_at,updated_at').order('expected_date').order('id').range(from, to)),
+      fetchAllPages((from, to) => client.from('categories').select('id,name').eq('kind', 'expense').order('name').order('id').range(from, to)),
       getPendingPlannedExpenses(ownerId),
     ])
     if (plans.error || categoryResult.error) setError('Không tải được dữ liệu dự kiến. Hãy kiểm tra kết nối và migration rồi thử lại.')
@@ -65,8 +69,18 @@ export function PlannedExpensesPage() {
     let list = rows.filter(row => tab === 'active' ? row.status === 'planned' : row.status !== 'planned')
     if (categoryFilter === '__uncategorized__') list = list.filter(row => !row.category_id)
     else if (categoryFilter) list = list.filter(row => row.category_id === categoryFilter)
-    return list
+    return list.sort((a, b) => a.expected_date.localeCompare(b.expected_date) * (tab === 'active' ? 1 : -1))
   }, [rows, tab, categoryFilter])
+  const byMonth = useMemo(() => {
+    const groups = new Map<string, PlannedExpense[]>()
+    for (const plan of visible) {
+      const key = plan.expected_date.slice(0, 7)
+      const group = groups.get(key)
+      if (group) group.push(plan)
+      else groups.set(key, [plan])
+    }
+    return Array.from(groups)
+  }, [visible])
   const activeTotal = useMemo(() => rows.reduce((sum, row) => row.status === 'planned' ? sum + BigInt(row.amount_bigint) : sum, 0n), [rows])
 
   function validate(state: FormState) {
@@ -83,9 +97,17 @@ export function PlannedExpensesPage() {
     const id = editing?.id ?? crypto.randomUUID()
     if (!editing && !navigator.onLine) {
       const input: PlannedExpenseInput = { id, amount_bigint: form.amount, expected_date: form.expectedDate, category_id: form.categoryId || null, wallet_id: null, note: form.note.trim(), reminder_days: Number(form.reminderDays), idempotency_key: crypto.randomUUID() }
-      await queuePlannedExpense(userId, input)
-      setNotice('Đã lưu trên thiết bị. Khoản dự kiến sẽ tự đồng bộ khi có mạng.')
-      setForm(emptyForm()); await refresh(); setBusy(false); return
+      try {
+        await queuePlannedExpense(userId, input)
+        setNotice('Đã lưu trên thiết bị. Khoản dự kiến sẽ tự đồng bộ khi có mạng.')
+        setForm(emptyForm())
+        if (editor.current) editor.current.open = false
+        setRows(current => [...current, { ...input, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+          converted_transaction_id: null, pending: true, version: 1, status: 'planned' }])
+      } catch {
+        setError('Không lưu được trên thiết bị. Kiểm tra dung lượng trống và thử lại.')
+      } finally { setBusy(false) }
+      return
     }
     let result
     try {
@@ -98,14 +120,25 @@ export function PlannedExpensesPage() {
       return
     }
     if (result.error) setError(result.error.code === '40001' ? 'Khoản dự kiến vừa được thay đổi ở thiết bị khác. Hãy tải lại.' : 'Không lưu được khoản dự kiến. Hãy kiểm tra dữ liệu và thử lại.')
-    else { setNotice(editing ? 'Đã cập nhật khoản chi dự kiến.' : 'Đã thêm khoản chi dự kiến.'); setEditing(null); setForm(emptyForm()); await refresh(); window.dispatchEvent(new Event('moneymate:financial-change')) }
+    else {
+      setNotice(editing ? 'Đã cập nhật khoản chi dự kiến.' : 'Đã thêm khoản chi dự kiến.')
+      setEditing(null)
+      setForm(emptyForm())
+      if (editor.current) editor.current.open = false
+      await refresh()
+      window.dispatchEvent(new Event('moneymate:financial-change'))
+    }
     setBusy(false)
   }
 
   function edit(row: PlannedExpense) {
     setEditing(row); setConverting(null)
     setForm({ note: row.note, amount: row.amount_bigint, expectedDate: row.expected_date, categoryId: row.category_id ?? '', reminderDays: String(row.reminder_days) })
-    document.getElementById('planned-form-title')?.scrollIntoView({ behavior: 'smooth' })
+    if (editor.current) {
+      editor.current.open = true
+      editor.current.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      editor.current.querySelector('input')?.focus({ preventScroll: true })
+    }
   }
 
   function openConversion(row: PlannedExpense) {
@@ -139,10 +172,10 @@ export function PlannedExpensesPage() {
     setBusy(false)
   }
 
-  const categoryName = (id: string | null) => categories.find(item => item.id === id)?.name ?? 'Chưa phân loại'
+  const categoryName = (id: string | null) => categories.find(item => item.id === id)?.name ?? 'Khác'
 
   return (
-    <section className="space-y-6 max-w-5xl mx-auto pb-12" aria-labelledby="planned-title">
+    <section className="mm-planning space-y-5 max-w-5xl mx-auto pb-12" aria-labelledby="planned-title">
       <LoadingModal show={loading} message="Đang tải khoản chi dự kiến…" />
 
       {/* Header */}
@@ -153,7 +186,7 @@ export function PlannedExpensesPage() {
             Khoản chi dự kiến
           </h1>
           <p className="text-sm text-muted mt-1">
-            Lên kế hoạch trước; ví và chi tiêu thực tế chỉ thay đổi khi bạn xác nhận đã chi.
+            Khoản dự kiến chỉ tính vào tổng chi sau khi bạn chọn “Đã chi”.
           </p>
         </div>
         <div className="p-4 rounded-2xl bg-surface border border-border/80 shadow-xs flex items-center gap-3.5 self-start sm:self-auto shrink-0">
@@ -161,7 +194,7 @@ export function PlannedExpensesPage() {
             <CalendarClock size={20} />
           </div>
           <div>
-            <span className="text-[11px] text-muted font-medium uppercase tracking-wider block">Đang dự kiến</span>
+            <span className="text-[11px] text-muted font-medium uppercase tracking-wider block">Tổng dự kiến mọi tháng</span>
             <strong className="text-base sm:text-lg font-bold text-text tabular-nums">{formatVnd(activeTotal)}</strong>
           </div>
         </div>
@@ -180,7 +213,9 @@ export function PlannedExpensesPage() {
       )}
 
       {/* Creation / Edit Form */}
-      <form onSubmit={save} className="p-5 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs space-y-4">
+      <details ref={editor} className="bg-surface-raised rounded-2xl border border-border">
+      <summary><CirclePlus size={18}/>{editing ? 'Chỉnh sửa khoản dự kiến' : 'Thêm khoản dự kiến'}</summary>
+      <form onSubmit={save} className="p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <span className="text-[11px] font-bold tracking-wider uppercase text-accent">
@@ -253,7 +288,7 @@ export function PlannedExpensesPage() {
               value={form.categoryId}
               onChange={event => setForm({ ...form, categoryId: event.target.value })}
             >
-              <option value="">Chưa phân loại</option>
+              <option value="">Khác</option>
               {categories.map(item => (
                 <option key={item.id} value={item.id}>{item.name}</option>
               ))}
@@ -269,6 +304,7 @@ export function PlannedExpensesPage() {
           </Button>
         </div>
       </form>
+      </details>
 
       {/* Tabs + Category Filter */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-2">
@@ -308,7 +344,7 @@ export function PlannedExpensesPage() {
             onChange={event => setCategoryFilter(event.target.value)}
           >
             <option value="">Tất cả danh mục</option>
-            <option value="__uncategorized__">Chưa phân loại</option>
+            <option value="__uncategorized__">Khác</option>
             {categories.map(category => (
               <option key={category.id} value={category.id}>{category.name}</option>
             ))}
@@ -330,8 +366,14 @@ export function PlannedExpensesPage() {
           </p>
         </div>
       ) : (
-        <ul className="space-y-4">
-          {visible.map(row => {
+        byMonth.map(([month, items]) => (
+          <section key={month} className="space-y-3">
+            <h2 className="flex flex-wrap items-center gap-1 text-sm font-bold">
+              <CalendarDays size={18}/>Tháng {month.slice(5)}/{month.slice(0, 4)} · {items.length} khoản
+              {tab === 'active' && <span className="ml-auto text-accent-strong">{formatVnd(items.reduce((sum, item) => sum + BigInt(item.amount_bigint), 0n))}</span>}
+            </h2>
+            <ul className="divide-y divide-border rounded-2xl bg-surface-raised border border-border">
+          {items.map(row => {
             const due = dueState(row.expected_date)
             const dueLabel =
               row.status === 'planned'
@@ -339,7 +381,7 @@ export function PlannedExpensesPage() {
                   ? 'Quá hạn'
                   : due === 'today'
                   ? 'Hôm nay'
-                  : formatDate(row.expected_date)
+                  : 'Sắp tới'
                 : row.status === 'converted'
                 ? 'Đã chi'
                 : row.status === 'skipped'
@@ -360,7 +402,7 @@ export function PlannedExpensesPage() {
             return (
               <li
                 key={row.id}
-                className="p-5 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs space-y-4"
+                className="p-4 sm:p-5 space-y-3"
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="space-y-1.5 flex-1 min-w-0">
@@ -370,7 +412,7 @@ export function PlannedExpensesPage() {
                     <h3 className="text-base font-bold text-text truncate">{row.note}</h3>
                     <div className="text-lg font-extrabold text-text tabular-nums">{formatVnd(row.amount_bigint)}</div>
                     <p className="text-xs text-muted">
-                      {categoryName(row.category_id)} · {formatDate(row.expected_date)}
+                      <Tag className="inline mr-1" size={13}/>{categoryName(row.category_id)} · {formatDate(row.expected_date)}
                     </p>
                     {row.pending && (
                       <span className="inline-flex items-center gap-1.5 text-xs text-accent font-semibold pt-1">
@@ -380,7 +422,7 @@ export function PlannedExpensesPage() {
                   </div>
 
                   {/* Actions */}
-                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                  <div className="mm-plan-actions sm:self-center">
                     {row.status === 'planned' ? (
                       <>
                         <Button variant="primary" onClick={() => openConversion(row)} disabled={row.pending || busy}>
@@ -390,7 +432,7 @@ export function PlannedExpensesPage() {
                           <Pencil size={16} /> <span>Sửa</span>
                         </Button>
                         <Button variant="secondary" onClick={() => void changeStatus(row, 'skipped')} disabled={row.pending || busy}>
-                          <span>Bỏ qua</span>
+                          <SkipForward size={15}/><span>Bỏ qua</span>
                         </Button>
                         <Button variant="danger" onClick={() => void changeStatus(row, 'cancelled')} disabled={row.pending || busy}>
                           <XCircle size={16} /> <span>Hủy</span>
@@ -446,7 +488,7 @@ export function PlannedExpensesPage() {
                           value={actual.categoryId}
                           onChange={event => setActual({ ...actual, categoryId: event.target.value })}
                         >
-                          <option value="">Chưa phân loại</option>
+                          <option value="">Khác</option>
                           {categories.map(item => (
                             <option key={item.id} value={item.id}>{item.name}</option>
                           ))}
@@ -476,7 +518,9 @@ export function PlannedExpensesPage() {
               </li>
             )
           })}
-        </ul>
+            </ul>
+          </section>
+        ))
       )}
     </section>
   )

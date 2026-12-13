@@ -66,14 +66,14 @@ export function BillCheckinPage() {
       fetchAllPages((from, to) => client.from('connection_members').select('connection_id,user_id,display_name').order('joined_at').range(from, to)),
     ])
     if (userResult.error || !userResult.data.user || categoryResult.error || checkinResult.error || memberResult.error) {
-      setError(checkinResult.error?.message.includes('personal_bill_checkins') ? 'Cần áp dụng migration 202611080007_personal_bill_checkins trước khi dùng Check-in bill.' : 'Chưa tải được dữ liệu check-in. Kiểm tra kết nối rồi thử lại.')
+      setError(checkinResult.error?.message.includes('personal_bill_checkins') ? 'Cần áp dụng migration 202611080007_personal_bill_checkins trước khi dùng Ghi nhanh.' : 'Chưa tải được dữ liệu ghi chép. Kiểm tra kết nối rồi thử lại.')
       setLoading(false)
       return
     }
     const ownerId = userResult.data.user.id
     const rows = (checkinResult.data ?? []) as Array<Omit<Checkin, 'amount_bigint' | 'accounting_date' | 'image_url'>>
     const txIds = rows.map(row => row.transaction_id)
-    const txResult = txIds.length ? await client.from('transactions').select('id,amount_bigint,accounting_date').in('id', txIds) : { data: [], error: null }
+    const txResult = txIds.length ? await client.from('transactions').select('id,amount_bigint::text,accounting_date').in('id', txIds) : { data: [], error: null }
     const transactions = new Map((txResult.data ?? []).map(row => [row.id, row]))
     const hydrated = await Promise.all(rows.map(async row => {
       const tx = transactions.get(row.transaction_id)
@@ -115,7 +115,7 @@ export function BillCheckinPage() {
       if (!active) return
       if (feedError) {
         setSharedFeed([])
-        setError(feedError.message.includes('get_shared_personal_bill_checkins') ? 'Cần áp dụng migration chia sẻ Check-in trước khi mở bảng tin nhóm.' : 'Chưa tải được Check-in của nhóm.')
+        setError(feedError.message.includes('get_shared_personal_bill_checkins') ? 'Cần áp dụng migration chia sẻ ghi chép trước khi mở bảng tin nhóm.' : 'Chưa tải được ghi chép của nhóm.')
         setFeedLoading(false)
         return
       }
@@ -246,8 +246,8 @@ export function BillCheckinPage() {
         p_caption: caption.trim(), p_storage_path: storagePath, p_idempotency_key: idempotencyKey,
         ...(shareConnectionId ? { p_connection_id: shareConnectionId } : {}),
       })
-      if (saveError) throw new Error(saveError.message.includes('does not exist') ? 'Cơ sở dữ liệu chưa có migration Check-in bill. Hãy áp dụng migration 202611080007.' : saveError.code === '23514' ? 'Cơ sở dữ liệu chưa nhận dạng định dạng ảnh Cloudinary. Hãy áp dụng migration 202611090003.' : 'Không lưu được khoản chi. Kiểm tra danh mục và thử lại.')
-      setNotice(shareConnectionId ? 'Đã lưu khoản chi và chia sẻ Check-in với nhóm.' : 'Đã lưu check-in thành một khoản chi trong sổ của bạn.')
+      if (saveError) throw new Error(saveError.message.includes('does not exist') ? 'Cơ sở dữ liệu chưa có migration Ghi nhanh. Hãy áp dụng migration 202611080007.' : saveError.code === '23514' ? 'Cơ sở dữ liệu chưa nhận dạng định dạng ảnh Cloudinary. Hãy áp dụng migration 202611090003.' : 'Không lưu được khoản chi. Kiểm tra danh mục và thử lại.')
+      setNotice(shareConnectionId ? 'Đã lưu khoản chi và chia sẻ ghi chép với nhóm.' : 'Đã lưu ghi chép thành một khoản chi trong sổ của bạn.')
       if (shareConnectionId) { setFeedConnectionId(shareConnectionId); setFeedRefreshKey(value => value + 1) }
       setFile(null); setCaption(''); setAmount(''); setDate(todayHcm()); setCategoryId(''); setShareConnectionId(''); setProgress({ percent: 0, message: '' })
       rotateRequest()
@@ -259,19 +259,19 @@ export function BillCheckinPage() {
   }
 
   return <section className="bill-checkin-page" aria-labelledby="bill-checkin-title">
-    <LoadingModal show={loading} message="Đang mở Check-in…" />
+    <LoadingModal show={loading} message="Đang mở Ghi nhanh…" />
     <header className="bill-checkin-topbar">
       <Link to="/more" className="bill-checkin-back" aria-label="Quay lại menu"><ArrowLeft size={20}/></Link>
-      <div className="bill-checkin-brand"><span className="bill-checkin-brand-mark">M</span><div><strong>Check-in chi tiêu</strong><small>Sản phẩm, món ăn hoặc bill của bạn</small></div></div>
-      <span className="bill-checkin-private" title={shareConnectionId ? 'Check-in này sẽ được chia sẻ với nhóm đã chọn' : 'Chỉ bạn xem được'}>{shareConnectionId ? <Users size={17}/> : <WalletCards size={17}/>}</span>
+      <div className="bill-checkin-brand"><img src="/icon.svg" alt="" className="bill-checkin-brand-mark" /><div><strong>Ghi nhanh</strong><small>Sản phẩm, món ăn hoặc bill của bạn</small></div></div>
+      <span className="bill-checkin-private" title={shareConnectionId ? 'ghi chép này sẽ được chia sẻ với nhóm đã chọn' : 'Chỉ bạn xem được'}>{shareConnectionId ? <Users size={17}/> : <WalletCards size={17}/>}</span>
     </header>
 
     <div className="bill-checkin-layout">
       <section className="bill-checkin-capture" aria-label="Chụp ảnh sản phẩm hoặc khoản chi">
         <div className="bill-checkin-camera-top"><span><span className="bill-checkin-live-dot"/> SỔ CÁ NHÂN</span><span>{cameraActive ? 'Camera đang bật' : 'Ảnh tùy chọn'}</span></div>
         <div className={`bill-checkin-viewfinder ${previewUrl || cameraActive ? 'has-photo' : ''}`}>
-          {previewUrl ? <img src={previewUrl} alt={`Ảnh check-in: ${caption || 'sản phẩm hoặc khoản chi'}`} /> : cameraActive ? <video ref={videoRef} autoPlay playsInline muted aria-label="Hình ảnh camera trực tiếp" /> : <div className="bill-checkin-camera-placeholder"><span className="camera-orbit"><Camera size={34}/></span><strong>Chụp một khoảnh khắc chi tiêu</strong><span>Sản phẩm, món ăn, bill hoặc khoản chi bất kỳ. Bạn cũng có thể lưu không kèm ảnh.</span><Button type="button" className="bill-checkin-start-camera" disabled={cameraStarting} onClick={() => void startCamera()}>{cameraStarting ? <LoaderCircle className="spin" size={17}/> : <Camera size={17}/>}<span>{cameraStarting ? 'Đang bật camera…' : 'Bật camera trực tiếp'}</span></Button><small>Trình duyệt sẽ hỏi quyền camera khi bạn bấm nút này.</small></div>}
-          {previewUrl && <button className="bill-checkin-remove-photo" type="button" onClick={() => { setFile(null); rotateRequest() }} aria-label="Bỏ ảnh check-in"><X size={17}/></button>}
+          {previewUrl ? <img src={previewUrl} alt={`Ảnh ghi chép: ${caption || 'sản phẩm hoặc khoản chi'}`} /> : cameraActive ? <video ref={videoRef} autoPlay playsInline muted aria-label="Hình ảnh camera trực tiếp" /> : <div className="bill-checkin-camera-placeholder"><span className="camera-orbit"><Camera size={34}/></span><strong>Chụp một khoảnh khắc chi tiêu</strong><span>Sản phẩm, món ăn, bill hoặc khoản chi bất kỳ. Bạn cũng có thể lưu không kèm ảnh.</span><Button type="button" className="bill-checkin-start-camera" disabled={cameraStarting} onClick={() => void startCamera()}>{cameraStarting ? <LoaderCircle className="spin" size={17}/> : <Camera size={17}/>}<span>{cameraStarting ? 'Đang bật camera…' : 'Bật camera trực tiếp'}</span></Button><small>Trình duyệt sẽ hỏi quyền camera khi bạn bấm nút này.</small></div>}
+          {previewUrl && <button className="bill-checkin-remove-photo" type="button" onClick={() => { setFile(null); rotateRequest() }} aria-label="Bỏ ảnh ghi chép"><X size={17}/></button>}
           {cameraActive && <button className="bill-checkin-remove-photo" type="button" onClick={stopCamera} aria-label="Tắt camera"><X size={17}/></button>}
           <input ref={cameraInput} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Chụp ảnh bill bằng camera" onChange={event => { chooseImage(event.target.files?.[0]); event.currentTarget.value = '' }}/>
           <input ref={galleryInput} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Chọn ảnh bill từ thư viện" onChange={event => { chooseImage(event.target.files?.[0]); event.currentTarget.value = '' }}/>
@@ -286,13 +286,13 @@ export function BillCheckinPage() {
       </section>
 
       <section className="bill-checkin-entry">
-        <div className="bill-checkin-entry-heading"><div><p className="bill-checkin-kicker">LƯU THÀNH KHOẢN CHI</p><h1 id="bill-checkin-title">Check-in hôm nay</h1><p>Lưu sản phẩm, món ăn hoặc khoản chi. Ảnh chỉ mình bạn xem.</p></div><ReceiptText size={24}/></div>
+        <div className="bill-checkin-entry-heading"><div><p className="bill-checkin-kicker">LƯU THÀNH KHOẢN CHI</p><h1 id="bill-checkin-title">Ghi nhanh hôm nay</h1><p>Lưu sản phẩm, món ăn hoặc khoản chi. Ảnh chỉ mình bạn xem.</p></div><ReceiptText size={24}/></div>
         <form className="bill-checkin-form" onSubmit={save}>
           <div className="bill-checkin-amount-field"><label htmlFor="bill-checkin-amount">Số tiền đã chi</label><div><Input id="bill-checkin-amount" inputMode="numeric" value={amount} onChange={event => { rotateRequest(); setAmount(normalizeVndInput(event.target.value)) }} placeholder="0" required /><span>₫</span></div>{amount && <small>{formatVnd(amount)}</small>}<AmountInWords id="bill-checkin-amount" value={amount}/></div>
           <div className="bill-checkin-field"><label htmlFor="bill-checkin-caption">Sản phẩm / nội dung chi</label><Input id="bill-checkin-caption" value={caption} onChange={event => { rotateRequest(); setCaption(event.target.value) }} maxLength={240} placeholder="Ví dụ: Tai nghe mới, Cà phê sáng…" required /></div>
           <div className="bill-checkin-field"><label htmlFor="bill-checkin-date">Ngày ghi sổ</label><Input id="bill-checkin-date" type="date" value={date} onChange={event => { rotateRequest(); setDate(event.target.value) }} required /></div>
           <div className="bill-checkin-field"><label htmlFor="bill-checkin-category">Danh mục</label><Dropdown id="bill-checkin-category" value={categoryId} onChange={event => { rotateRequest(); setCategoryId(event.target.value) }}><option value="">Chưa phân loại</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</Dropdown></div>
-          <div className="bill-checkin-field bill-checkin-share-field"><label htmlFor="bill-checkin-share">Chia sẻ Check-in</label><Dropdown id="bill-checkin-share" value={shareConnectionId} onChange={event => { rotateRequest(); setShareConnectionId(event.target.value) }}><option value="">Không chia sẻ · chỉ mình tôi</option>{groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</Dropdown><small><Share2 size={13} aria-hidden="true"/>{shareConnectionId ? 'Nhóm thấy ảnh, nội dung, ngày và số tiền. Danh mục vẫn riêng tư.' : 'Bạn có thể chọn một nhóm để cùng xem khoảnh khắc chi tiêu.'}</small></div>
+          <div className="bill-checkin-field bill-checkin-share-field"><label htmlFor="bill-checkin-share">Chia sẻ ghi chép</label><Dropdown id="bill-checkin-share" value={shareConnectionId} onChange={event => { rotateRequest(); setShareConnectionId(event.target.value) }}><option value="">Không chia sẻ · chỉ mình tôi</option>{groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</Dropdown><small><Share2 size={13} aria-hidden="true"/>{shareConnectionId ? 'Nhóm thấy ảnh, nội dung, ngày và số tiền. Danh mục vẫn riêng tư.' : 'Bạn có thể chọn một nhóm để cùng xem khoảnh khắc chi tiêu.'}</small></div>
           {error && <p className="bill-checkin-message error" role="alert">{error}</p>}
           {notice && <p className="bill-checkin-message success" role="status"><Check size={16}/>{notice}</p>}
           <Button
@@ -310,14 +310,14 @@ export function BillCheckinPage() {
     </div>
 
     {groups.length > 0 && <section className="shared-checkin-feed" aria-labelledby="shared-checkin-feed-title">
-      <header><div><p className="bill-checkin-kicker">KHOẢNH KHẮC CỦA NHÓM</p><h2 id="shared-checkin-feed-title">Vuốt để xem Check-in</h2><p>Vuốt trái hoặc phải, hoặc dùng nút điều hướng bên dưới.</p></div><div className="shared-checkin-group-select"><label htmlFor="shared-checkin-group">Nhóm</label><Dropdown id="shared-checkin-group" value={feedConnectionId} onChange={event => setFeedConnectionId(event.target.value)}>{groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</Dropdown></div></header>
+      <header><div><p className="bill-checkin-kicker">KHOẢNH KHẮC CỦA NHÓM</p><h2 id="shared-checkin-feed-title">Vuốt để xem ghi chép</h2><p>Vuốt trái hoặc phải, hoặc dùng nút điều hướng bên dưới.</p></div><div className="shared-checkin-group-select"><label htmlFor="shared-checkin-group">Nhóm</label><Dropdown id="shared-checkin-group" value={feedConnectionId} onChange={event => setFeedConnectionId(event.target.value)}>{groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</Dropdown></div></header>
       {feedLoading && sharedFeed.length === 0 ? null : <SharedCheckinDeck items={sharedFeed} />}
     </section>}
 
     <section className="bill-checkin-recent" aria-labelledby="bill-checkin-recent-title">
-      <header><div><p className="bill-checkin-kicker">NHỮNG LẦN GẦN ĐÂY</p><h2 id="bill-checkin-recent-title">Check-in gần đây</h2></div><Link to="/transactions?filter=expense">Xem sổ chi <ChevronRight size={16}/></Link></header>
+      <header><div><p className="bill-checkin-kicker">NHỮNG LẦN GẦN ĐÂY</p><h2 id="bill-checkin-recent-title">Ghi chép gần đây</h2></div><Link to="/transactions?filter=expense">Xem sổ chi <ChevronRight size={16}/></Link></header>
       {recent.length === 0 ? <p className="bill-checkin-recent-empty"><Camera size={18}/>Sản phẩm và khoản chi đã lưu sẽ hiện ở đây.</p> : <div className="bill-checkin-recent-grid">{recent.map(item => <article className="bill-checkin-recent-card" key={item.id}>
-        {item.image_url ? <ImageViewer src={item.image_url} alt={`Ảnh check-in: ${item.caption}`} label={`Xem ảnh ${item.caption}`} className="bill-checkin-recent-photo"><img src={item.image_url} alt="" loading="lazy"/></ImageViewer> : <div className="bill-checkin-recent-no-photo"><ReceiptText size={25}/><span>Không có ảnh</span></div>}
+        {item.image_url ? <ImageViewer src={item.image_url} alt={`Ảnh ghi chép: ${item.caption}`} label={`Xem ảnh ${item.caption}`} className="bill-checkin-recent-photo"><img src={item.image_url} alt="" loading="lazy"/></ImageViewer> : <div className="bill-checkin-recent-no-photo"><ReceiptText size={25}/><span>Không có ảnh</span></div>}
         <div><strong>{item.caption}</strong><small>{formatDate(item.accounting_date)}</small><b>{formatVnd(item.amount_bigint)}</b></div>
       </article>)}</div>}
     </section>
@@ -329,17 +329,17 @@ function SharedCheckinDeck({ items }: { items: Checkin[] }) {
   const [dragX, setDragX] = useState(0)
   const startX = useRef<number | null>(null)
   useEffect(() => { setIndex(0); setDragX(0) }, [items])
-  if (!items.length) return <div className="shared-checkin-empty"><Users size={22} aria-hidden="true"/><strong>Chưa có Check-in được chia sẻ</strong><span>Check-in mới sẽ xuất hiện ở đây sau khi thành viên chọn chia sẻ với nhóm.</span></div>
+  if (!items.length) return <div className="shared-checkin-empty"><Users size={22} aria-hidden="true"/><strong>Chưa có ghi chép được chia sẻ</strong><span>Ghi chép mới sẽ xuất hiện ở đây sau khi thành viên chọn chia sẻ với nhóm.</span></div>
   const item = items[index] ?? items[0]!
   const move = (direction: -1 | 1) => { setIndex(current => (current + direction + items.length) % items.length); setDragX(0) }
   return <div className="shared-checkin-deck">
     <div className="shared-checkin-stack" aria-live="polite">
       {items.length > 1 && <span className="shared-checkin-card-shadow" aria-hidden="true"/>}
       <article className="shared-checkin-card" style={{ transform: `translateX(${dragX}px) rotate(${dragX / 25}deg)` }} onPointerDown={event => { startX.current=event.clientX; event.currentTarget.setPointerCapture(event.pointerId) }} onPointerMove={event => { if(startX.current!==null) setDragX(Math.max(-120,Math.min(120,event.clientX-startX.current))) }} onPointerUp={event => { if(startX.current===null)return; const delta=event.clientX-startX.current; startX.current=null; if(Math.abs(delta)>55) move(delta<0?1:-1); else setDragX(0) }} onPointerCancel={() => { startX.current=null; setDragX(0) }}>
-        <div className="shared-checkin-card-photo">{item.image_url ? <ImageViewer src={item.image_url} alt={`Ảnh Check-in của ${item.owner_display_name}: ${item.caption}`} label={`Xem ảnh Check-in của ${item.owner_display_name}`} className="shared-checkin-photo-button"><img src={item.image_url} alt="" draggable={false}/><span><Camera size={17} aria-hidden="true"/>Chạm để xem ảnh</span></ImageViewer> : <div className="shared-checkin-no-photo"><ReceiptText size={34} aria-hidden="true"/><span>Check-in không có ảnh</span></div>}</div>
+        <div className="shared-checkin-card-photo">{item.image_url ? <ImageViewer src={item.image_url} alt={`Ảnh ghi chép của ${item.owner_display_name}: ${item.caption}`} label={`Xem ảnh ghi chép của ${item.owner_display_name}`} className="shared-checkin-photo-button"><img src={item.image_url} alt="" draggable={false}/><span><Camera size={17} aria-hidden="true"/>Chạm để xem ảnh</span></ImageViewer> : <div className="shared-checkin-no-photo"><ReceiptText size={34} aria-hidden="true"/><span>Ghi chép không có ảnh</span></div>}</div>
         <div className="shared-checkin-card-copy"><div><span className="shared-checkin-avatar" aria-hidden="true">{item.owner_display_name?.slice(0,1).toLocaleUpperCase('vi-VN') ?? 'M'}</span><span><strong>{item.owner_display_name ?? 'Thành viên'}</strong><small>{formatDate(item.accounting_date)}</small></span></div><h3>{item.caption}</h3><b>{formatVnd(item.amount_bigint)}</b></div>
       </article>
     </div>
-    <div className="shared-checkin-controls"><Button type="button" onClick={() => move(-1)} aria-label="Xem Check-in trước"><ChevronLeft size={20} aria-hidden="true"/></Button><span>{index+1} / {items.length}</span><Button type="button" onClick={() => move(1)} aria-label="Xem Check-in tiếp theo"><ChevronRight size={20} aria-hidden="true"/></Button></div>
+    <div className="shared-checkin-controls"><Button type="button" onClick={() => move(-1)} aria-label="Xem ghi chép trước"><ChevronLeft size={20} aria-hidden="true"/></Button><span>{index+1} / {items.length}</span><Button type="button" onClick={() => move(1)} aria-label="Xem ghi chép tiếp theo"><ChevronRight size={20} aria-hidden="true"/></Button></div>
   </div>
 }

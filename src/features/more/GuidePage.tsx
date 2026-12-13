@@ -33,7 +33,7 @@ const topics = [
     details: [
       'Chụp hoặc chọn ảnh hóa đơn để đọc nội dung. Bạn cần kiểm tra lại tên món, số lượng và tổng tiền trước khi lưu.',
       'OCR chỉ gợi ý thông tin; giao dịch chưa được ghi cho đến khi bạn xác nhận.',
-      'Muốn ghi nhanh một khoản chi có ảnh, dùng Check-in chi tiêu trong mục Khác.',
+      'Muốn ghi nhanh một khoản chi có ảnh, dùng Ghi nhanh trong Menu.',
     ],
   },
   {

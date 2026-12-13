@@ -11,6 +11,7 @@
 @import '@fontsource/be-vietnam-pro/latin-ext-700.css';
 @import '@fontsource/be-vietnam-pro/vietnamese-700.css';
 @import 'tailwindcss';
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @theme {
   --font-sans: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -3390,9 +3391,9 @@ body {
    ========================================================================== */
 [data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0b1120;
-  --surface: #111827;
-  --surface-raised: #1e293b;
+  --bg: #000;
+  --surface: #131415;
+  --surface-raised: #1c1d1f;
   --text: #f8fafc;
   --muted: #94a3b8;
   --brand-sage: #14b8a6;
@@ -3404,7 +3405,7 @@ body {
   --accent-cyan: #38bdf8;
   --accent-cyan-hover: #7dd3fc;
   --accent-cyan-soft: #0f293a;
-  --border: #1e293b;
+  --border: #303236;
   --border-pink: #334155;
   --border-cyan: #1e3a5f;
   --income: #34d399;
@@ -3418,7 +3419,7 @@ body {
   --hero-gradient: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
   --accent-surface-gradient: linear-gradient(135deg, #0f293a 0%, #132a2e 100%);
   --focus: #2dd4bf;
-  --glass-bg: rgba(17, 24, 39, 0.65);
+  --glass-bg: rgba(12, 13, 14, 0.92);
   --glass-border: rgba(148, 163, 184, 0.16);
   --glass-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
   --content-border: rgba(148, 163, 184, 0.12);
@@ -4610,7 +4611,7 @@ body {
   box-shadow: 0 4px 16px #0002;
 }
 @media (min-width: 1024px) { .quick-entry-fab { bottom: 24px; } }
-[data-theme='dark'] .quick-entry-fab { color: #ffffff; }
+[data-theme='dark'] .quick-entry-fab { color: #052622; background: #5eead4; }
 
 /* Shared in-app viewer for private receipt and evidence images. */
 .image-viewer-dialog { width: min(960px,calc(100vw - 24px)); max-width: 960px; height: min(860px,calc(100dvh - 24px)); max-height: none; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 24px; background: var(--surface-raised); color: var(--text); box-shadow: 0 28px 90px rgb(12 24 18 / 42%); }
@@ -4685,7 +4686,7 @@ body {
   }
   .quick-entry-fab {
     right: 14px;
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    bottom: calc(94px + env(safe-area-inset-bottom));
     min-height: 42px;
     padding: 9px 14px;
     font-size: 0.8125rem;
@@ -4709,4 +4710,40 @@ body {
   .tx-list-item {
     animation: none !important;
   }
+}
+
+.mm-group {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.mm-group.overflow-y-auto { overflow-y: auto; }
+.mm-group > :is(li, .menu-item) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+}
+.mm-group > :is(li, .menu-item) + * { border-top: 1px solid var(--border); }
+.mm-group .menu-item:hover { background: var(--accent-soft); }
+button.primary-button {
+  background: linear-gradient(115deg, #086961, #05766d);
+  color: white;
+  min-height: 44px;
+}
+[data-theme=dark] button.primary-button {
+  background: linear-gradient(115deg, #5eead4, #2dd4bf);
+  color: #052622;
+}
+@media (prefers-reduced-motion: no-preference) {
+  button:is(.primary-button,.secondary-button,.icon-button):enabled {
+    transition: scale 140ms ease, box-shadow 180ms ease, background-color 180ms ease;
+  }
+  button:is(.primary-button,.secondary-button,.icon-button):enabled:active { scale: .965; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, HandCoins, LockKeyhole, Plus } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, Layers, UserRound, Users, HandCoins, LockKeyhole, Plus } from 'lucide-react'
 import { supabase } from '../../shared/lib/supabase'
 import { formatVnd } from '../../shared/lib/money'
 import { formatDate } from '../../shared/lib/dateFormat'
 import { fetchAllPages } from '../../shared/lib/pagination'
-import { calculateLoanPaid, calculateLoanRemaining, calculateOutstanding, groupLoansByLender } from '../../shared/lib/loanBalances'
+import { calculateOutstanding } from '../../shared/lib/loanBalances'
 import { LoadingModal } from '../../shared/ui/LoadingModal'
 import { ImageViewer } from '../../shared/ui/ImageViewer'
 import { getPrivateImageUrl } from '../../shared/lib/privateMedia'
@@ -12,20 +12,9 @@ import { useLoanSecurity } from './loanSecurityContext'
 import { Button } from '../../shared/ui/Controls'
 import { TransactionLink } from '../../shared/ui/TransactionLink'
 
-type LoanRow = {
-  id: string
-  kind: string
-  amount_bigint: string
-  accounting_date: string
-  note: string
-  affects_outstanding: boolean
-  affects_wallet: boolean
-  loan_lender_name: string | null
-  loan_purpose: string | null
-  loan_origin_transaction_id: string | null
-  loan_connection_id: string | null
-  loan_counterparty_id: string | null
-}
+import { lendersFor, loanColumns, loanSummaries, type Lender, type LoanRow } from './loanLedger'
+import { GroupRepayment } from './GroupRepayment'
+
 type SharedLoan = {
   id: string; connection_id: string; borrower_user_id: string; counterparty_user_id: string
   lender_name: string; purpose: string; principal_bigint: string; accounting_date: string
@@ -37,6 +26,8 @@ type SharedPayment = {
 
 export function LoansPage() {
   const loanSecurity = useLoanSecurity()
+  const [activeOnly, setActiveOnly] = useState(false)
+  const [batch, setBatch] = useState<Lender | null>(null)
   const [rows, setRows] = useState<LoanRow[]>([])
   const [sharedLoans, setSharedLoans] = useState<SharedLoan[]>([])
   const [sharedPayments, setSharedPayments] = useState<SharedPayment[]>([])
@@ -51,14 +42,14 @@ export function LoansPage() {
     const client = supabase
     const [result, shared, payments, user] = await Promise.all([
       fetchAllPages((from, to) => client.from('transactions')
-        .select('id,kind,amount_bigint,accounting_date,note,affects_outstanding,affects_wallet,loan_lender_name,loan_purpose,loan_origin_transaction_id,loan_connection_id,loan_counterparty_id')
+        .select(loanColumns)
         .in('kind', ['borrowed_funds', 'loan_principal_payment'])
         .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       fetchAllPages((from, to) => client.from('shared_personal_loans')
-        .select('id,connection_id,borrower_user_id,counterparty_user_id,lender_name,purpose,principal_bigint,accounting_date')
+        .select('id,connection_id,borrower_user_id,counterparty_user_id,lender_name,purpose,principal_bigint::text,accounting_date')
         .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       fetchAllPages((from, to) => client.from('shared_personal_loan_payments')
-        .select('id,shared_loan_id,amount_bigint,accounting_date,reduces_balance,status,created_by')
+        .select('id,shared_loan_id,amount_bigint::text,accounting_date,reduces_balance,status,created_by')
         .order('accounting_date', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       client.auth.getUser()
     ])
@@ -113,22 +104,15 @@ export function LoansPage() {
   useEffect(() => { void refresh() }, [refresh])
 
   const outstanding = useMemo(() => calculateOutstanding(rows), [rows])
-  const loans = useMemo(() => rows.filter(row => row.kind === 'borrowed_funds').map(loan => {
-    const repayments = rows.filter(row => row.kind === 'loan_principal_payment' && row.loan_origin_transaction_id === loan.id)
-    const paid = calculateLoanPaid(loan.id, rows)
-    const remaining = loan.affects_outstanding ? calculateLoanRemaining(loan.id, loan.amount_bigint, rows) : null
-    return { loan, repayments: repayments.sort((a, b) => b.accounting_date.localeCompare(a.accounting_date)), paid, remaining }
-  }), [rows])
-  const loanGroups = useMemo(() => groupLoansByLender(loans.map(item => ({
-    ...item,
-    id: item.loan.id,
-    loan_lender_name: item.loan.loan_lender_name
-  }))), [loans])
+  const loans = useMemo(() => loanSummaries(rows), [rows])
+  const loanGroups = useMemo(() => lendersFor(loans, activeOnly), [loans, activeOnly])
+  const principal = loans.reduce((sum, { loan }) => loan.affects_outstanding ? sum + BigInt(loan.amount_bigint) : sum, 0n)
   const unlinkedRepayments = rows.filter(row => row.kind === 'loan_principal_payment' && !row.loan_origin_transaction_id)
   const hasUntrackedRows = rows.some(row => !row.affects_outstanding)
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-12">
+    <div className="mm-ledger space-y-6 max-w-5xl mx-auto pb-12">
+      {batch && <GroupRepayment group={batch} close={() => setBatch(null)} />}
       <LoadingModal message="Đang tải sổ Vay & Trả nợ…" show={loading} />
 
       {/* Header */}
@@ -186,7 +170,7 @@ export function LoansPage() {
           <span className="text-xs font-bold text-accent block">
             {loans.filter(item => item.remaining !== null && item.remaining > 0n).length} khoản còn dư nợ
           </span>
-          <small className="text-[11px] text-muted block">Các khoản trả nợ được tính vào tổng chi tiêu.</small>
+          <small className="text-[11px] text-muted block">Tổng gốc vay · {formatVnd(principal)}</small>
         </div>
       </section>
 
@@ -231,125 +215,76 @@ export function LoansPage() {
           </div>
         )}
 
+        {loans.length > 0 && <div className="flex p-1 rounded-2xl bg-surface-raised gap-1" role="group" aria-label="Lọc khoản vay">
+          {[false, true].map(active => <button key={String(active)} type="button" aria-pressed={activeOnly === active}
+            className={`min-h-11 flex-1 rounded-xl text-sm font-semibold transition-colors ${activeOnly === active ? 'bg-accent/15 text-accent' : 'text-muted'}`}
+            onClick={() => setActiveOnly(active)}>{active ? 'Còn nợ' : 'Tất cả'}</button>)}
+        </div>}
+        {activeOnly && !loanGroups.length && !loading && !error && <p role="status" className="text-sm text-muted">Không còn dư nợ.</p>}
         {loanGroups.map(group => {
-          const totalBorrowed = group.loans.reduce((sum, item) => sum + BigInt(item.loan.amount_bigint), 0n)
-          const totalPaid = group.loans.reduce((sum, item) => sum + item.paid, 0n)
-          const totalRemaining = group.loans.reduce((sum, item) => sum + (item.remaining ?? 0n), 0n)
-          const trackedLoans = group.loans.filter(item => item.remaining !== null)
-          const lenderPrefill = group.loans.find(item => item.loan.loan_lender_name)?.loan.loan_lender_name?.trim() ?? ''
-
-          return (
-            <article key={group.key} className="p-5 sm:p-6 rounded-3xl bg-surface border border-border/80 shadow-xs space-y-5">
-              {/* Group Header */}
-              <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/40">
-                <div className="flex items-center gap-3">
-                  <span className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
-                    <HandCoins size={20} />
+          const payable = group.loans.filter(item => item.remaining && !group.shared)
+          const Person = group.shared ? Users : UserRound
+          return <article key={group.key} className="rounded-3xl border border-border bg-surface overflow-hidden">
+            <details open>
+              <summary className="bg-accent/10 p-4 space-y-3">
+                <span className="flex items-center gap-3">
+                  <span className="rounded-2xl p-3 bg-accent/15 text-accent"><Person size={22} /></span>
+                  <span className="flex-1">
+                    <strong className="text-lg block">{group.name}</strong>
+                    <small className="text-muted">{group.loans.length} khoản vay · {group.shared ? 'Chia sẻ' : 'Riêng tư'}</small>
                   </span>
-                  <div>
-                    <strong className="text-base font-bold text-text block">Tổng vay từ {group.lenderName}</strong>
-                    <small className="text-xs text-muted">{group.loans.length} khoản vay chi tiết</small>
-                  </div>
-                </div>
-                <b className="text-lg font-extrabold text-text tabular-nums">{formatVnd(totalBorrowed.toString())}</b>
-              </header>
-
-              {/* Group Metrics */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-2xl bg-surface-raised border border-border/60">
-                  <span className="text-[11px] text-muted font-medium block">Tổng đã vay</span>
-                  <strong className="text-sm font-bold text-text tabular-nums">{formatVnd(totalBorrowed.toString())}</strong>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-surface-raised border border-border/60">
-                  <span className="text-[11px] text-muted font-medium block">Đã trả theo dõi</span>
-                  <strong className="text-sm font-bold text-emerald-500 tabular-nums">{formatVnd(totalPaid.toString())}</strong>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-surface-raised border border-border/60">
-                  <span className="text-[11px] text-muted font-medium block">Còn dư nợ theo dõi</span>
-                  <strong className="text-sm font-bold text-rose-500 tabular-nums">
-                    {trackedLoans.length ? formatVnd(totalRemaining.toString()) : 'Không theo dõi'}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <TransactionLink
-                  to="/transactions?action=new&kind=borrowed_funds"
-                  state={{ loanLenderPrefill: lenderPrefill }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-surface text-text hover:bg-accent-soft/40 font-semibold text-xs transition-colors"
-                >
-                  <Plus size={15} />
-                  <span>{lenderPrefill ? 'Thêm khoản vay từ người này' : 'Thêm khoản vay'}</span>
-                </TransactionLink>
-              </div>
-
-              {/* Individual Loans List */}
-              <div className="space-y-3 pt-1">
+                  <ChevronDown size={18} className="mm-chevron" />
+                </span>
+                <span className="flex items-center justify-between flex-wrap gap-1 text-sm">
+                  Tổng dư nợ <strong className="text-lg text-accent">{formatVnd(group.total)}</strong>
+                </span>
+              </summary>
+              <div className="divide-y divide-border px-4">
                 {group.loans.map(({ loan, repayments, paid, remaining }) => (
-                  <article key={loan.id} className="p-4 sm:p-5 rounded-2xl bg-surface-raised border border-border/60 space-y-3">
-                    <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-8 h-8 rounded-lg bg-accent/10 text-accent flex items-center justify-center shrink-0">
-                          <ArrowDownLeft size={16} />
+                  <details key={loan.id} className="py-4">
+                    <summary className="space-y-2">
+                      <span className="flex items-center gap-3">
+                        <span className="flex-1">
+                          <strong className="block text-sm">{loan.loan_purpose || loan.note || 'Khoản vay'}</strong>
+                          <small className="text-muted">{formatDate(loan.accounting_date)} · {repayments.length} lần trả</small>
                         </span>
-                        <div>
-                          <strong className="text-sm font-bold text-text block">
-                            {loan.loan_purpose || loan.note || 'Khoản vay'}
-                          </strong>
-                          <small className="text-xs text-muted">
-                            Vay từ {loan.loan_lender_name || 'Chưa ghi rõ'} · {formatDate(loan.accounting_date)}
-                          </small>
-                        </div>
-                      </div>
-                      <b className="text-base font-bold text-text tabular-nums">{formatVnd(loan.amount_bigint)}</b>
-                    </header>
-
-                    <div className="grid grid-cols-3 gap-2 text-xs">
-                      <div><span className="text-muted block text-[11px]">Đã vay</span><strong className="tabular-nums font-semibold text-text">{formatVnd(loan.amount_bigint)}</strong></div>
-                      <div><span className="text-muted block text-[11px]">Đã trả</span><strong className="tabular-nums font-semibold text-emerald-500">{formatVnd(paid.toString())}</strong></div>
-                      <div><span className="text-muted block text-[11px]">Còn nợ</span><strong className="tabular-nums font-semibold text-rose-500">{remaining === null ? 'Không theo dõi' : formatVnd(remaining.toString())}</strong></div>
+                        <ChevronDown className="mm-chevron" size={16} />
+                      </span>
+                      <span className="flex flex-wrap justify-between text-xs gap-1">
+                        <span>Gốc {formatVnd(loan.amount_bigint)}</span>
+                        <b>{remaining === null ? 'Không theo dõi' : remaining === 0n ? 'Đã trả hết' : 'Còn ' + formatVnd(remaining)}</b>
+                      </span>
+                      {remaining !== null && <progress aria-label="Tỷ lệ đã trả" max={100} value={Number(paid * 100n / BigInt(loan.amount_bigint))} />}
+                    </summary>
+                    <div className="space-y-3 pt-3">
+                      <p className="text-sm">Đã trả vào dư nợ <strong>{formatVnd(paid)}</strong></p>
+                      {loan.note && loan.note !== loan.loan_purpose && <p className="text-xs text-muted">{loan.note}</p>}
+                      {repayments.map(row => <div key={row.id} className="flex flex-wrap justify-between gap-2 items-center text-xs">
+                        <span className="inline-flex gap-1 items-center"><ArrowUpRight size={16} />{formatDate(row.accounting_date)}</span>
+                        <strong>{formatVnd(row.amount_bigint)}</strong>
+                        {!row.affects_outstanding && <small>Không trừ dư nợ</small>}
+                      </div>)}
+                      {remaining !== null && remaining > 0n && <TransactionLink
+                        to={`/transactions?action=new&kind=loan_principal_payment&loanId=${loan.id}`}
+                        className="inline-flex min-h-11 items-center gap-2 px-4 py-2 rounded-xl bg-accent/10 text-accent text-sm font-bold">
+                        <ArrowUpRight size={16} />Trả khoản này
+                      </TransactionLink>}
                     </div>
-
-                    {loan.note && loan.loan_purpose && (
-                      <p className="text-xs text-muted italic">Ghi chú: {loan.note}</p>
-                    )}
-
-                    {repayments.length > 0 && (
-                      <div className="space-y-1.5 pt-2 border-t border-border/40">
-                        <span className="text-xs font-semibold text-text/80 block">Lịch sử trả nợ</span>
-                        <div className="space-y-1">
-                          {repayments.map(repayment => (
-                            <div key={repayment.id} className="flex items-center justify-between text-xs py-1 px-2 rounded-lg bg-surface/60">
-                              <span className="inline-flex items-center gap-1 text-muted">
-                                <ArrowUpRight size={14} className="text-emerald-500" />
-                                {formatDate(repayment.accounting_date)}
-                              </span>
-                              <strong className="tabular-nums text-text">{formatVnd(repayment.amount_bigint)}</strong>
-                              {!repayment.affects_outstanding && (
-                                <small className="text-muted text-[10px]">Không trừ dư nợ</small>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {remaining !== null && remaining > 0n && (
-                      <div className="pt-1">
-                        <TransactionLink
-                          to={`/transactions?action=new&kind=loan_principal_payment&loanId=${loan.id}`}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-white font-semibold text-xs shadow-xs hover:bg-accent/90 transition-all active:scale-[0.98]"
-                        >
-                          <Plus size={15} />
-                          <span>Trả nợ</span>
-                        </TransactionLink>
-                      </div>
-                    )}
-                  </article>
+                  </details>
                 ))}
               </div>
-            </article>
-          )
+            </details>
+            <footer className="p-3 border-t border-border flex flex-wrap gap-2">
+              <TransactionLink to="/transactions?action=new&kind=borrowed_funds"
+                state={{ loanLenderPrefill: group.loans[0]?.loan.loan_lender_name ?? '' }}
+                className="flex-1 min-h-11 inline-flex items-center justify-center gap-1 px-3 rounded-xl text-accent text-sm font-semibold">
+                <Plus size={16} />Thêm khoản vay
+              </TransactionLink>
+              {payable.length > 1 && <Button type="button" variant="primary" onClick={() => setBatch(group)}>
+                <Layers size={17} />Trả nợ chung · {payable.length} khoản
+              </Button>}
+            </footer>
+          </article>
         })}
 
         {/* Shared Loans Section */}
@@ -362,13 +297,15 @@ export function LoansPage() {
             </div>
 
             {sharedLoans.map(loan => {
-              const sourceLoan = rows.find(row => row.kind === 'borrowed_funds'
+              const matchingLoans = rows.filter(row => row.kind === 'borrowed_funds'
                 && row.loan_connection_id === loan.connection_id
                 && row.loan_counterparty_id === loan.counterparty_user_id
                 && row.amount_bigint === loan.principal_bigint
                 && row.accounting_date === loan.accounting_date
                 && row.loan_lender_name === loan.lender_name
                 && row.loan_purpose === loan.purpose)
+              // Do not guess the source for two visually identical loans.
+              const sourceLoan = matchingLoans.length === 1 ? matchingLoans[0] : undefined
               const payments = sharedPayments.filter(payment => payment.shared_loan_id === loan.id)
                 .sort((a, b) => b.accounting_date.localeCompare(a.accounting_date))
               const paid = payments.filter(payment => payment.reduces_balance && payment.status === 'confirmed')
@@ -394,7 +331,7 @@ export function LoansPage() {
                     Hai người cùng theo dõi
                   </span>
 
-                  <div className="grid grid-cols-3 gap-3 text-xs">
+                  <div className="grid sm:grid-cols-3 gap-3 text-xs">
                     <div className="p-3 rounded-xl bg-surface-raised border border-border/60"><span className="text-[11px] text-muted block">Đã vay</span><strong className="tabular-nums font-bold text-text">{formatVnd(loan.principal_bigint)}</strong></div>
                     <div className="p-3 rounded-xl bg-surface-raised border border-border/60"><span className="text-[11px] text-muted block">Đã trả</span><strong className="tabular-nums font-bold text-emerald-500">{formatVnd(paid.toString())}</strong></div>
                     <div className="p-3 rounded-xl bg-surface-raised border border-border/60"><span className="text-[11px] text-muted block">Còn nợ</span><strong className="tabular-nums font-bold text-rose-500">{formatVnd(remaining.toString())}</strong></div>
@@ -456,7 +393,7 @@ export function LoansPage() {
 
                             {payment.status === 'pending' && currentUserId === payment.created_by && (
                               <div className="flex items-center justify-between gap-2 pt-1">
-                                <span className="text-xs text-muted">Chờ bên cho vay xác nhận. Hai ví chưa được cập nhật.</span>
+                                <span className="text-xs text-muted">Chờ bên cho vay xác nhận để cập nhật dư nợ.</span>
                                 <Button variant="secondary" disabled={actionBusy === payment.id} onClick={() => void cancelPayment(payment)}>
                                   Hủy đề nghị
                                 </Button>

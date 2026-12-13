@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, CirclePlus, Gauge, LoaderCircle, RefreshCw, Target } from 'lucide-react'
+import './planning.css'
+import { monthlyAllocation } from './monthlyAllocation'
+import { fetchCashflow } from '../../shared/lib/cashflow'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CalendarClock, ChartPie, Wallet, Tag, ChevronDown, ChevronUp, CirclePlus, Gauge, LoaderCircle, RefreshCw, Target } from 'lucide-react'
 import { supabase } from '../../shared/lib/supabase'
 import { formatVnd, normalizeVndInput, parseVnd } from '../../shared/lib/money'
 import { formatDate } from '../../shared/lib/dateFormat'
@@ -7,7 +10,7 @@ import { getBudgetMetrics } from '../../shared/lib/budgets'
 import { fetchAllPages } from '../../shared/lib/pagination'
 import { LoadingModal } from '../../shared/ui/LoadingModal'
 import { Button, Dropdown, IconButton, Input } from '../../shared/ui/Controls'
-import { calculateSpendingTotal } from '../../shared/lib/spending'
+import { isSpendingKind } from '../../shared/lib/spending'
 import { AmountInWords } from '../../shared/ui/AmountInWords'
 import { plannedTotal, plannedTotalByCategory, type PlannedExpense } from '../../shared/lib/plannedExpenses'
 
@@ -42,30 +45,28 @@ export function BudgetsPage() {
   const periodStart = `${selectedMonth}-01`
   const periodNextStart = nextMonthStart(selectedMonth)
 
+  const generation = useRef(0)
   const refresh = useCallback(async () => {
     if (!supabase) { setLoading(false); return }
+    const request = ++generation.current
     const client = supabase
     setLoading(true); setError('')
-    const [{ data: userData, error: authError }, budgetResult, categoryResult, plannedResult] = await Promise.all([
+    const [cashflow, { data: userData, error: authError }, budgetResult, categoryResult, plannedResult] = await Promise.all([
+      fetchCashflow(periodStart, new Date(Date.parse(periodNextStart) - 86400000).toISOString().slice(0, 10)),
       client.auth.getUser(),
-      fetchAllPages((from, to) => client.from('budgets').select('id,category_id,period_start,limit_bigint')
+      fetchAllPages((from, to) => client.from('budgets').select('id,category_id,period_start,limit_bigint::text')
         .eq('period_start', periodStart).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       fetchAllPages((from, to) => client.from('categories').select('id,name,kind').eq('kind', 'expense')
         .order('name').order('id').range(from, to)),
-      fetchAllPages((from, to) => client.from('planned_expenses').select('id,amount_bigint,expected_date,category_id,wallet_id,note,reminder_days,status,converted_transaction_id,version,created_at,updated_at')
-        .eq('status', 'planned').gte('expected_date', periodStart).lt('expected_date', periodNextStart).order('expected_date').range(from, to)),
+      fetchAllPages((from, to) => client.from('planned_expenses').select('id,amount_bigint::text,expected_date,category_id,wallet_id,note,reminder_days,status,converted_transaction_id,version,created_at,updated_at')
+        .eq('status', 'planned').gte('expected_date', periodStart).lt('expected_date', periodNextStart).order('expected_date').order('id').range(from, to)),
     ])
-    const transactionRows: Transaction[] = []
-    let transactionError = false
-    for (let offset = 0; ; offset += 1000) {
-      const result = await client.from('transactions').select('id,category_id,kind,amount_bigint,accounting_date,note').in('kind', ['expense', 'loan_principal_payment']).gte('accounting_date', periodStart).lt('accounting_date', periodNextStart).order('accounting_date', { ascending: false }).order('id', { ascending: false }).range(offset, offset + 999)
-      if (result.error) { transactionError = true; break }
-      const page = (result.data ?? []) as Transaction[]
-      transactionRows.push(...page)
-      if (page.length < 1000) break
-    }
-    if (authError || budgetResult.error || categoryResult.error || plannedResult.error || transactionError) setError('Không tải được ngân sách tháng này. Hãy kiểm tra kết nối và thử lại.')
-    else {
+    if (request !== generation.current) return
+    const transactionRows = (cashflow.data ?? []).filter(row => isSpendingKind(row.kind))
+    if (authError || budgetResult.error || categoryResult.error || plannedResult.error || cashflow.error) {
+      setBudgets([]); setTransactions([]); setPlannedExpenses([])
+      setError('Không tải được ngân sách tháng này. Hãy kiểm tra kết nối và thử lại.')
+    } else {
       setUserId(userData.user?.id ?? '')
       setBudgets((budgetResult.data ?? []) as Budget[])
       setCategories((categoryResult.data ?? []) as Category[])
@@ -83,15 +84,7 @@ export function BudgetsPage() {
 
   useEffect(() => { void refresh() }, [refresh])
 
-  const spentByCategory = useMemo(() => {
-    const result = new Map<string, bigint>()
-    for (const transaction of transactions) {
-      const key = transaction.category_id ?? ''
-      result.set(key, (result.get(key) ?? 0n) + BigInt(transaction.amount_bigint))
-    }
-    return result
-  }, [transactions])
-  const spentTotal = calculateSpendingTotal(transactions)
+  const { spentByCategory, spentTotal, combinedMonthLimit, principal } = monthlyAllocation(budgets, transactions)
   const forecastTotal = plannedTotal(plannedExpenses)
   const forecastByCategory = plannedTotalByCategory(plannedExpenses)
 
@@ -109,23 +102,21 @@ export function BudgetsPage() {
   const monthLabel = new Intl.DateTimeFormat('vi-VN', { month: 'long', year: 'numeric' }).format(new Date(`${periodStart}T12:00:00+07:00`))
   const budgetCards = budgets.map(budget => {
     const category = categories.find(item => item.id === budget.category_id)
-    const spent = budget.category_id ? spentByCategory.get(budget.category_id) ?? 0n : spentTotal
+    const spent = spentByCategory.get(budget.category_id ?? '') ?? 0n
     const limitAmount = BigInt(budget.limit_bigint)
-    const planned = budget.category_id ? forecastByCategory.get(budget.category_id) ?? 0n : forecastTotal
+    const planned = forecastByCategory.get(budget.category_id ?? '') ?? 0n
     const projected = spent + planned
-    const items = budget.category_id
-      ? transactions.filter(t => t.category_id === budget.category_id)
-      : transactions
-    return { ...budget, label: category?.name ?? 'Ngân sách chung', spent, planned, projected, limitAmount, items, ...getBudgetMetrics(projected, limitAmount) }
+    const items = transactions.filter(t => t.kind === 'expense' && t.category_id === budget.category_id)
+    return { ...budget, label: category?.name ?? 'Khác', spent, planned, projected, limitAmount, items, ...getBudgetMetrics(projected, limitAmount) }
   })
 
-  const generalBudget = budgets.find(b => !b.category_id)
-  const categoryBudgetSum = budgets.filter(b => b.category_id).reduce((sum, b) => sum + BigInt(b.limit_bigint), 0n)
-  const combinedMonthLimit = generalBudget ? BigInt(generalBudget.limit_bigint) : categoryBudgetSum
+  const selectedBudget = budgetCards.find(budget => (budget.category_id ?? '') === categoryId)
+  const covered = new Set(budgetCards.map(budget => budget.category_id ?? ''))
+  const unallocated = [...new Set([...spentByCategory.keys(), ...forecastByCategory.keys()])].filter(key => !covered.has(key))
   const combinedMonthMetrics = combinedMonthLimit > 0n ? getBudgetMetrics(spentTotal + forecastTotal, combinedMonthLimit) : null
 
   return (
-    <section className="space-y-6 max-w-5xl mx-auto pb-12" aria-labelledby="budgets-title">
+    <section className="mm-planning space-y-5 max-w-5xl mx-auto pb-12" aria-labelledby="budgets-title">
       <LoadingModal message="Đang tổng hợp ngân sách tháng…" show={loading} />
 
       {/* Header */}
@@ -168,13 +159,38 @@ export function BudgetsPage() {
         </p>
       )}
 
-      {/* Budget Set Form */}
-      <form onSubmit={save} className="p-4 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs space-y-4">
+      {!loading && !error && <article className="mm-summary space-y-4">
+        <div className="flex items-center gap-3">
+          <Gauge className="text-accent-strong shrink-0" size={30} />
+          <div>
+            <h2 className="text-sm font-semibold text-muted">Ngân sách chung · {monthLabel}</h2>
+            <strong className="text-2xl sm:text-3xl">{formatVnd(combinedMonthLimit)}</strong>
+          </div>
+        </div>
+        {combinedMonthMetrics && <div className="h-2.5 rounded-full overflow-hidden bg-muted/15 relative">
+          <div className="absolute h-full bg-accent/30" style={{width: Math.min(100, combinedMonthMetrics.percent) + '%'}} />
+          <div className={`absolute h-full ${combinedMonthMetrics.overage ? 'bg-expense' : 'bg-accent'}`}
+            style={{width: Math.min(100, getBudgetMetrics(spentTotal, combinedMonthLimit).percent) + '%'}} />
+        </div>}
+        <dl className="mm-figures">
+          <div><dt><Wallet size={16}/>Đã chi</dt><dd>{formatVnd(spentTotal)}</dd></div>
+          <div><dt><CalendarClock size={16}/>Dự kiến</dt><dd>{formatVnd(forecastTotal)}</dd></div>
+          <div><dt><ChartPie size={16}/>Tổng dự phóng</dt><dd>{formatVnd(spentTotal + forecastTotal)}</dd></div>
+          {combinedMonthMetrics && <div>
+            <dt>{combinedMonthMetrics.overage ? 'Dự kiến vượt' : 'Dự kiến còn'}</dt>
+            <dd className={combinedMonthMetrics.overage ? 'text-expense' : 'text-income'}>{formatVnd(combinedMonthMetrics.overage || combinedMonthMetrics.remaining)}</dd>
+          </div>}
+        </dl>
+        {principal > 0n && <p className="text-xs text-muted">Đã chi bao gồm {formatVnd(principal)} trả nợ gốc.</p>}
+      </article>}
+      <details className="bg-surface-raised border border-border rounded-2xl">
+      <summary><CirclePlus size={19}/>Đặt hạn mức</summary>
+      <form onSubmit={save} className="p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <span className="text-[11px] font-bold tracking-wider uppercase text-accent">{monthLabel.toUpperCase()}</span>
-            <h2 className="text-lg font-bold text-text mt-0.5">Đặt hạn mức</h2>
-            <p className="text-xs text-muted mt-0.5">Chọn tháng, danh mục (hoặc tổng chi tiêu) để đặt hạn mức.</p>
+            <h2 className="text-lg font-bold text-text mt-0.5">Phân bổ theo danh mục</h2>
+            <p className="text-xs text-muted mt-0.5">Ngân sách chung cộng tất cả hạn mức, kể cả mục Khác dành cho khoản chưa có danh mục.</p>
           </div>
         </div>
 
@@ -199,7 +215,7 @@ export function BudgetsPage() {
               Phạm vi ngân sách
             </label>
             <Dropdown id="budget-category" value={categoryId} onChange={event => setCategoryId(event.target.value)}>
-              <option value="">Tổng chi tiêu</option>
+              <option value="">Khác</option>
               {categories.map(category => (
                 <option key={category.id} value={category.id}>{category.name}</option>
               ))}
@@ -218,6 +234,7 @@ export function BudgetsPage() {
               onChange={event => setLimit(normalizeVndInput(event.target.value))}
               required
             />
+            {selectedBudget && <p className="text-xs text-muted">Hạn mức hiện tại {formatVnd(selectedBudget.limitAmount)}</p>}
             <AmountInWords id="budget-limit" value={limit} />
           </div>
         </div>
@@ -230,60 +247,7 @@ export function BudgetsPage() {
         </div>
       </form>
 
-      {/* Overview KPI Card (Combined Monthly Budget Summary) */}
-      <div className="p-4 sm:p-6 rounded-2xl bg-surface border border-border/80 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-accent/10 border border-accent/20 text-accent flex items-center justify-center shrink-0">
-              <Gauge size={22} />
-            </div>
-            <div className="space-y-0.5 min-w-0">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted block">
-                Gom hạn mức {monthLabel} · Đã chi / Dự kiến / Tổng hạn mức
-              </span>
-              <div className="text-sm sm:text-lg font-bold text-text tabular-nums flex flex-wrap items-baseline gap-1.5">
-                <span className="text-rose-500">{formatVnd(spentTotal)}</span>
-                <span className="text-muted text-xs">/</span>
-                <span className="text-amber-500">{formatVnd(forecastTotal)}</span>
-                {combinedMonthLimit > 0n && (
-                  <>
-                    <span className="text-muted text-xs">/</span>
-                    <span className="text-accent">{formatVnd(combinedMonthLimit)}</span>
-                  </>
-                )}
-              </div>
-              <p className="text-xs text-muted">
-                {transactions.length} khoản chi nhỏ · {plannedExpenses.length} khoản dự kiến
-                {categoryBudgetSum > 0n && generalBudget ? ` · Tổng các danh mục: ${formatVnd(categoryBudgetSum)}` : ''}
-              </p>
-            </div>
-          </div>
-          {combinedMonthMetrics && (
-            <div className="text-left sm:text-right shrink-0">
-              <span className={`text-xs font-bold ${combinedMonthMetrics.overage > 0n ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                {combinedMonthMetrics.overage > 0n
-                  ? `Vượt ${formatVnd(combinedMonthMetrics.overage)}`
-                  : `Còn lại ${formatVnd(combinedMonthMetrics.remaining)}`}
-              </span>
-              <span className="block text-[11px] text-muted">{combinedMonthMetrics.percent}% hạn mức tháng</span>
-            </div>
-          )}
-        </div>
-        {combinedMonthMetrics && (
-          <div className="h-2 w-full bg-muted/15 rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                combinedMonthMetrics.state === 'over'
-                  ? 'bg-rose-500'
-                  : combinedMonthMetrics.state === 'near'
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
-              }`}
-              style={{ width: `${Math.min(100, combinedMonthMetrics.percent)}%` }}
-            />
-          </div>
-        )}
-      </div>
+      </details>
 
       {/* Month Limits Section */}
       <div className="space-y-4">
@@ -316,7 +280,7 @@ export function BudgetsPage() {
                   border: 'border-rose-500/40 hover:border-rose-500/60',
                   badge: 'bg-rose-500/10 text-rose-500 border border-rose-500/20',
                   bar: 'bg-rose-500',
-                  text: 'Đã vượt hạn mức',
+                  text: budget.overage ? 'Vượt hạn mức' : 'Đã đủ hạn mức',
                 },
                 near: {
                   border: 'border-amber-500/40 hover:border-amber-500/60',
@@ -337,14 +301,14 @@ export function BudgetsPage() {
                   key={budget.id}
                   className={`p-5 rounded-2xl bg-surface border ${stateColors.border} shadow-xs transition-shadow duration-200 space-y-3`}
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
-                      <span className="text-sm font-bold text-text block truncate">{budget.label}</span>
+                      <span className="text-sm font-bold text-text flex gap-2 items-center"><Tag size={16} className="text-accent-strong" />{budget.label}</span>
                       <div className="text-base font-bold text-text tabular-nums">
                         {formatVnd(budget.projected)}{' '}
                         <span className="text-xs font-normal text-muted">/ {formatVnd(budget.limitAmount)}</span>
                       </div>
-                      <p className="text-[11px] text-muted truncate">
+                      <p className="text-xs text-muted">
                         Đã chi {formatVnd(budget.spent)} · Dự kiến {formatVnd(budget.planned)}
                       </p>
                     </div>
@@ -382,8 +346,9 @@ export function BudgetsPage() {
                   <div className="pt-2 border-t border-border/50">
                     <button
                       type="button"
+                      aria-expanded={!!expandedBudgetIds[budget.id]}
                       onClick={() => setExpandedBudgetIds(prev => ({ ...prev, [budget.id]: !prev[budget.id] }))}
-                      className="w-full flex items-center justify-between text-xs font-semibold text-accent hover:underline py-1 cursor-pointer"
+                      className="w-full flex items-center justify-between text-xs font-semibold text-accent hover:underline py-1 cursor-pointer min-h-11"
                     >
                       <span>Các khoản chi trong tháng ({budget.items.length})</span>
                       {expandedBudgetIds[budget.id] ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -416,6 +381,13 @@ export function BudgetsPage() {
           </ul>
         )}
       </div>
+      {unallocated.length > 0 && <article className="bg-surface-raised border border-border rounded-2xl p-5 space-y-3">
+        <h2 className="font-bold"><Tag size={17}/>Chưa đặt hạn mức</h2>
+        {unallocated.map(key => <div key={key} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <strong>{categories.find(item => item.id === key)?.name ?? 'Khác'}</strong>
+          <span>Đã chi {formatVnd(spentByCategory.get(key) ?? 0n)} · Dự kiến {formatVnd(forecastByCategory.get(key) ?? 0n)}</span>
+        </div>)}
+      </article>}
     </section>
   )
 }

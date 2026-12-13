@@ -31,7 +31,7 @@ export default defineConfig({
     includeAssets: ['icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
     manifest: {
       name: 'MoneyMate', short_name: 'MoneyMate', description: 'Quản lý tài chính cá nhân',
-      theme_color: '#eae7d6', background_color: '#eae7d6', display: 'standalone',
+      theme_color: '#f6f8fb', background_color: '#f6f8fb', display: 'standalone',
       start_url: '/', lang: 'vi',
       icons: [
         { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },

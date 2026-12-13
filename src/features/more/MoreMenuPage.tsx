@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  BarChart3, Bell, BookOpen, CalendarClock, Camera, FolderTree, HandCoins, Landmark, ScanLine, Settings2,
+  BarChart3, Bell, BookOpen, CalendarClock, Zap, WalletCards, FolderTree, HandCoins, Landmark, ScanLine, Settings2,
   ShieldCheck, Target, User,
 } from 'lucide-react'
 import { useNotifications } from '../notifications/notificationContext'
@@ -10,9 +10,16 @@ import { hasAdminAccess } from '../../shared/lib/adminAccess'
 
 const menuGroups = [
   {
-    title: 'QUẢN LÝ TÀI CHÍNH',
+    title: 'Lối tắt',
     items: [
+      { to: '/bill-checkin', tone: 'receipt', icon: Zap, title: 'Ghi nhanh', description: 'Lưu khoản chi kèm ảnh hoặc hóa đơn' },
+      { to: '/bank-inbox', tone: 'sharing', icon: WalletCards, title: 'Biến động ngân hàng', description: 'Duyệt giao dịch và đối chiếu khoản vay' },
       { to: '/loans', tone: 'loan', icon: Landmark, title: 'Vay & Trả nợ', description: 'Xem đã vay, đã trả và còn nợ theo từng khoản' },
+    ],
+  },
+  {
+    title: 'Kế hoạch và danh mục',
+    items: [
       { to: '/budgets', tone: 'budget', icon: Target, title: 'Hạn mức & Ngân sách', description: 'Kiểm soát chi tiêu tháng theo danh mục' },
       { to: '/planned-expenses', tone: 'budget', icon: CalendarClock, title: 'Khoản chi dự kiến', description: 'Lên kế hoạch khoản sắp chi và xác nhận khi đã chi' },
       { to: '/categories', tone: 'category', icon: FolderTree, title: 'Danh mục chi tiêu', description: 'Tùy chỉnh nhóm thu nhập và khoản chi' },
@@ -21,7 +28,6 @@ const menuGroups = [
   {
     title: 'CÔNG CỤ THÔNG MINH & CHIA SẺ',
     items: [
-      { to: '/bill-checkin', tone: 'receipt', icon: Camera, title: 'Check-in chi tiêu', description: 'Chụp sản phẩm, món ăn hoặc bill rồi lưu thành khoản chi' },
       { to: '/receipts', tone: 'receipt', icon: ScanLine, title: 'Hóa đơn & Quét Bill', description: 'Đọc ảnh hóa đơn và kiểm tra thông tin trước khi lưu' },
       { to: '/sharing', tone: 'sharing', icon: HandCoins, title: 'Chia tiền nhóm', description: 'Chia từng món và theo dõi ai cần trả bao nhiêu' },
       { to: '/reports', tone: 'report', icon: BarChart3, title: 'Báo cáo dòng tiền', description: 'Thống kê thu chi và phân tích định kỳ' },
@@ -67,7 +73,7 @@ export function MoreMenuPage() {
       {visibleGroups.map(group => (
         <section className="menu-group space-y-2" key={group.title}>
           <h2 className="menu-group-title text-[11px] font-bold tracking-wider uppercase text-muted px-2">{group.title}</h2>
-          <nav className="menu-list rounded-2xl bg-surface border border-border/80 divide-y divide-border/50 overflow-hidden shadow-xs sm:bg-transparent sm:border-0 sm:divide-y-0 sm:shadow-none sm:grid sm:grid-cols-2 sm:gap-3" aria-label={group.title}>
+          <nav className="menu-list mm-group" aria-label={group.title}>
             {group.items.map(item => {
               const Icon = item.icon
               const title = item.unread && unreadCount > 0 ? `${item.title} · ${unreadCount} chưa đọc` : item.title
