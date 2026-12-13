@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountingDay, allocatePayment, lendersFor, loanSummaries, type LoanRow } from './loanLedger'
+import { accountingDay, allocatePayment, lendersFor, privatePortion, loanSummaries, type LoanRow } from './loanLedger'
 
 function entry(id: string, fields: Partial<LoanRow> = {}): LoanRow {
   return {
@@ -21,8 +21,11 @@ describe('Loan and bank review', () => {
       entry('d', { loan_connection_id: 'connection', loan_counterparty_id: 'other' }),
       entry('e', { loan_lender_name: null }), entry('f', { loan_lender_name: null })
     ]), false)
-    expect(groups).toHaveLength(5)
-    expect(groups[0]?.total).toBe(200000n)
+    expect(groups).toHaveLength(4)
+    expect(groups[0]?.total).toBe(300000n)
+    const privateGroup = privatePortion(groups[0]!)
+    expect(privateGroup.total).toBe(200000n)
+    expect(allocatePayment(privateGroup, 200000n).map(p => p.loan.id)).toEqual(['a','b'])
     expect(allocatePayment(groups.find(group => group.shared)!, 1000n)).toEqual([])
   })
   it('allocates exactly oldest-first after tracked repayments, including amounts above Number.MAX_SAFE_INTEGER', () => {

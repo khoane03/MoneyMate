@@ -10,9 +10,11 @@ export type LoanRow = {
   loan_origin_transaction_id: string | null
   loan_connection_id: string | null
   loan_counterparty_id: string | null
+  updated_at?: string
+  include_in_income?: boolean
 }
 
-export const loanColumns = 'id,kind,amount_bigint::text,accounting_date,note,affects_outstanding,loan_lender_name,loan_purpose,loan_origin_transaction_id,loan_connection_id,loan_counterparty_id'
+export const loanColumns = 'id,kind,amount_bigint::text,accounting_date,note,affects_outstanding,loan_lender_name,loan_purpose,loan_origin_transaction_id,loan_connection_id,loan_counterparty_id,updated_at,include_in_income'
 
 export function loanSummaries(rows: LoanRow[]) {
   const payments = new Map<string, LoanRow[]>()
@@ -41,10 +43,10 @@ export function lendersFor(loans: Summary[], activeOnly: boolean) {
     if (activeOnly && !item.remaining) continue
     const loan = item.loan
     const shared = Boolean(loan.loan_connection_id || loan.loan_counterparty_id)
-    // The atomic RPC compares exact lender names. Never merge a private
-    // lender and a connected account, even when their display names match.
-    const key = JSON.stringify([loan.loan_counterparty_id, loan.loan_connection_id, loan.loan_lender_name || loan.id])
+    // Group by exact display name only. Each child retains its own sharing rights.
+    const key = JSON.stringify([loan.loan_lender_name || null, loan.loan_lender_name ? null : loan.id])
     const group: Lender = groups.get(key) ?? { key, name: loan.loan_lender_name || 'Chưa ghi rõ', shared, total: 0n, loans: [] }
+    group.shared ||= shared
     group.loans.push(item)
     group.total += item.remaining ?? 0n
     groups.set(key, group)
@@ -53,6 +55,11 @@ export function lendersFor(loans: Summary[], activeOnly: boolean) {
     group.loans.sort((a,b) => a.loan.accounting_date.localeCompare(b.loan.accounting_date) || a.loan.id.localeCompare(b.loan.id))
   }
   return [...groups.values()].sort((a,b) => a.total === b.total ? a.name.localeCompare(b.name, 'vi') : a.total > b.total ? -1 : 1)
+}
+
+export function privatePortion(group: Lender): Lender {
+  const loans = group.loans.filter(({ loan, remaining }) => remaining && !loan.loan_connection_id && !loan.loan_counterparty_id)
+  return { ...group, shared: false, loans, total: loans.reduce((sum, item) => sum + (item.remaining ?? 0n), 0n) }
 }
 
 export function allocatePayment(group: Lender, amount: bigint) {

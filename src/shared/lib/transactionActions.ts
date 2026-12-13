@@ -37,36 +37,7 @@ export async function updatePersonalTransaction(input: UpdateTransactionInput): 
     p_include_in_income: input.includeInIncome ?? null,
   })
 
-  if (!rpcError) {
-    notifyFinancialChange()
-    return
-  }
-
-  // Fallback: direct update if RPC signature differs on older environment
-  const occurredAt = new Date(`${input.date}T12:00:00+07:00`).toISOString()
-  const updatePayload: Record<string, unknown> = {
-    amount_bigint: input.amount,
-    accounting_date: input.date,
-    occurred_at: occurredAt,
-    note: input.note ?? '',
-    updated_at: new Date().toISOString(),
-  }
-  if (input.kind) updatePayload.kind = input.kind
-  if (input.clearCategory) {
-    updatePayload.category_id = null
-  } else if (input.categoryId !== undefined) {
-    updatePayload.category_id = input.categoryId || null
-  }
-  if (input.loanLenderName !== undefined) updatePayload.loan_lender_name = input.loanLenderName || null
-  if (input.loanPurpose !== undefined) updatePayload.loan_purpose = input.loanPurpose || null
-  if (input.includeInIncome !== undefined) updatePayload.include_in_income = input.includeInIncome
-
-  const { error: directError } = await supabase
-    .from('transactions')
-    .update(updatePayload)
-    .eq('id', input.id)
-
-  if (directError) throw directError
+  if (rpcError) throw rpcError
   notifyFinancialChange()
 }
 
@@ -78,17 +49,7 @@ export async function deletePersonalTransaction(id: string): Promise<void> {
     p_id: id,
   })
 
-  if (!rpcError) {
-    notifyFinancialChange()
-    return
-  }
-
-  const { error: directError } = await supabase
-    .from('transactions')
-    .delete()
-    .eq('id', id)
-
-  if (directError) throw directError
+  if (rpcError) throw rpcError
   notifyFinancialChange()
 }
 

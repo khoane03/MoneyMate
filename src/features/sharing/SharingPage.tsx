@@ -19,7 +19,7 @@ import {
   MessageSquare,
   LogOut
 } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../shared/lib/supabase'
 import { formatVnd, normalizeVndInput, parseVnd } from '../../shared/lib/money'
 import { formatDate, formatDateTime } from '../../shared/lib/dateFormat'
@@ -679,6 +679,7 @@ export function SharingPage() {
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-accent/10 text-accent mb-1.5">
             <Users size={13} /> SỔ CHIA TIỀN NHÓM
           </div>
+          <Link className="flex min-h-11 items-center gap-2 text-sm font-semibold text-accent" to="/loans"><Users size={18} />Khoản vay được chia sẻ</Link>
           <h1 id="sharing-title" className="text-2xl sm:text-3xl font-extrabold text-text tracking-tight">Chia tiền</h1>
           <p className="text-xs sm:text-sm text-muted mt-1">Chia hóa đơn cho 2–20 thành viên; mỗi người xác nhận phần của mình trước khi ghi công nợ.</p>
         </div>

@@ -18,6 +18,7 @@ export type CashflowRow = {
   affects_outstanding?: boolean
   affects_wallet?: boolean
   bankOutflow?: boolean
+  projectedIncome?: boolean
 }
 
 type Debit = Pick<CashflowRow, 'amount_bigint' | 'occurred_at' | 'created_at'> & {
@@ -49,6 +50,18 @@ export function reconcileDebits(ledger: CashflowRow[], debits: Debit[]): Cashflo
     || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
 }
 
+type Inflow = Pick<CashflowRow, 'id' | 'accounting_date' | 'amount_bigint'>
+
+export function projectIncome(rows: CashflowRow[], inflows: Inflow[]): CashflowRow[] {
+  const ids = new Set(inflows.map(row => row.id))
+  const visible = rows.filter(row => !ids.has(row.id) && !(row.kind === 'borrowed_funds' && row.include_in_income))
+  return visible.concat(inflows.map(row => ({
+    ...row, kind: 'borrowed_funds', category_id: null, include_in_income: true,
+    created_at: row.accounting_date + 'T12:00:00+07:00', occurred_at: row.accounting_date + 'T12:00:00+07:00',
+    note: 'Vay · Tính vào thu', projectedIncome: true,
+  })))
+}
+
 /** Both accounting dates are inclusive, with the equivalent half-open range for instants. */
 export async function fetchCashflow(first: string, last: string): Promise<PageResult<CashflowRow>> {
   const client = supabase
@@ -60,7 +73,7 @@ export async function fetchCashflow(first: string, last: string): Promise<PageRe
     end.setUTCDate(end.getUTCDate() + 1)
     const owner = (await client.auth.getSession()).data.session?.user.id
     if (!owner) throw new Error('Cần đăng nhập để xem giao dịch.')
-    const [ledger, debits] = await Promise.all([
+    const [ledger, debits, income] = await Promise.all([
       fetchAllPages<CashflowRow>((from, to) => client.from('transactions')
         .select('id,kind,amount_bigint::text,occurred_at,created_at,accounting_date,note,category_id,affects_outstanding,affects_wallet,include_in_income,loan_origin_transaction_id,loan_lender_name,loan_purpose,transfer_id')
         .eq('owner_id', owner).gte('accounting_date', first).lte('accounting_date', last)
@@ -73,10 +86,13 @@ export async function fetchCashflow(first: string, last: string): Promise<PageRe
         .gte('occurred_at', start.toISOString()).lt('occurred_at', end.toISOString())
         .order('occurred_at', { ascending: false }).order('id', { ascending: false })
         .range(from, to).returns<Debit[]>()),
+      fetchAllPages<Inflow>((from, to) => client.from('opted_loan_income').select('id,accounting_date,amount_bigint')
+        .gte('accounting_date', first).lte('accounting_date', last).order('accounting_date').order('id')
+        .range(from, to).returns<Inflow[]>()),
     ])
-    if (ledger.error || debits.error) return { data: null, error: ledger.error || debits.error }
+    if (ledger.error || debits.error || income.error) return { data: null, error: ledger.error || debits.error || income.error }
     if ((await client.auth.getSession()).data.session?.user.id !== owner) throw new Error('Phiên đã thay đổi.')
-    return { data: reconcileDebits(ledger.data ?? [], debits.data ?? []), error: null }
+    return { data: reconcileDebits(projectIncome(ledger.data ?? [], income.data ?? []), debits.data ?? []), error: null }
   } catch (error) {
     return { data: null, error }
   }

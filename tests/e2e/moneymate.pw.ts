@@ -64,3 +64,25 @@ test('keeps dashboard shortcuts together at mobile width', async ({ page }) => {
   await expect(shortcuts.getByRole('link').first()).toHaveCSS('border-radius', '0px')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })
+
+test('loan edits and voids require authentication before submission', async ({ page }) => {
+  await page.goto('/loans')
+  await page.getByText('Học phí', { exact: true }).first().click()
+  await page.getByRole('button', { name: 'Sửa hoặc xóa khoản vay' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sửa khoản vay' })
+  await expect(dialog.getByRole('button', { name: 'Xác thực và lưu' })).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: /Xóa khoản vay/ }).check()
+  await expect(page.getByRole('button', { name: 'Xác thực và xóa' })).toBeDisabled()
+})
+
+test('the recipient sees a shared loan even with no personal loans', async ({ page }) => {
+  await page.route('**/rest/v1/transactions?*', route => route.fulfill({ json: [] }))
+  await page.route('**/rest/v1/shared_personal_loans?*', route => route.fulfill({ json: [{
+    id: 'shared', borrower_user_id: 'other', counterparty_user_id: user.id, lender_name: 'An',
+    principal_bigint: '1000000', accounting_date: '2026-12-13', purpose: 'Học phí',
+  }] }))
+  await page.goto('/loans')
+  await expect(page.getByText(/Bạn cho vay ·/)).toBeVisible()
+  await expect(page.getByText('Chưa có khoản vay')).toHaveCount(0)
+  await expect(page.getByText('Sửa hoặc xóa khoản vay')).toHaveCount(0)
+})

@@ -12,7 +12,8 @@ import { useLoanSecurity } from './loanSecurityContext'
 import { Button } from '../../shared/ui/Controls'
 import { TransactionLink } from '../../shared/ui/TransactionLink'
 
-import { lendersFor, loanColumns, loanSummaries, type Lender, type LoanRow } from './loanLedger'
+import { LoanCorrection } from './LoanCorrection'
+import { lendersFor, privatePortion, loanColumns, loanSummaries, type Lender, type LoanRow } from './loanLedger'
 import { GroupRepayment } from './GroupRepayment'
 
 type SharedLoan = {
@@ -27,8 +28,10 @@ type SharedPayment = {
 export function LoansPage() {
   const loanSecurity = useLoanSecurity()
   const [activeOnly, setActiveOnly] = useState(false)
+  const [correction, setCorrection] = useState<LoanRow | null>(null)
   const [batch, setBatch] = useState<Lender | null>(null)
   const [rows, setRows] = useState<LoanRow[]>([])
+  const [showHistory, setShowHistory] = useState(false)
   const [sharedLoans, setSharedLoans] = useState<SharedLoan[]>([])
   const [sharedPayments, setSharedPayments] = useState<SharedPayment[]>([])
   const [currentUserId, setCurrentUserId] = useState('')
@@ -98,11 +101,19 @@ export function LoansPage() {
   useEffect(() => {
     const update = () => { void refresh() }
     window.addEventListener('moneymate:financial-change', update)
-    return () => window.removeEventListener('moneymate:financial-change', update)
+    window.addEventListener('focus', update)
+    return () => {
+      window.removeEventListener('moneymate:financial-change', update)
+      window.removeEventListener('focus', update)
+    }
   }, [refresh])
 
   useEffect(() => { void refresh() }, [refresh])
 
+  const pendingIds = new Set(sharedPayments.filter(row => row.status === 'pending').map(row => row.shared_loan_id))
+  const historyIds = new Set(sharedPayments.filter(row => row.status !== 'pending').map(row => row.shared_loan_id))
+  const visibleShared = sharedLoans.filter(loan => loan.counterparty_user_id === currentUserId ||
+    pendingIds.has(loan.id) || (showHistory && historyIds.has(loan.id)))
   const outstanding = useMemo(() => calculateOutstanding(rows), [rows])
   const loans = useMemo(() => loanSummaries(rows), [rows])
   const loanGroups = useMemo(() => lendersFor(loans, activeOnly), [loans, activeOnly])
@@ -112,6 +123,7 @@ export function LoansPage() {
 
   return (
     <div className="mm-ledger space-y-6 max-w-5xl mx-auto pb-12">
+      {correction && <LoanCorrection loan={correction} close={() => setCorrection(null)} />}
       {batch && <GroupRepayment group={batch} close={() => setBatch(null)} />}
       <LoadingModal message="Đang tải sổ Vay & Trả nợ…" show={loading} />
 
@@ -152,6 +164,10 @@ export function LoansPage() {
           </TransactionLink>
         </div>
       </header>
+      {sharedLoans.some(loan => loan.counterparty_user_id === currentUserId) &&
+        <a className="flex min-h-11 items-center gap-2 rounded-2xl bg-accent-soft p-3 font-semibold" href="#received-loans">
+          <Users size={18} />Khoản bạn cho vay · {sharedLoans.filter(loan => loan.counterparty_user_id === currentUserId).length}
+        </a>}
 
       {/* Loan Balance Overview Bento Card */}
       <section className="p-6 rounded-3xl bg-surface border border-border/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4" aria-label="Tổng dư nợ đang theo dõi">
@@ -194,7 +210,7 @@ export function LoansPage() {
           </div>
         )}
 
-        {!loading && !error && loans.length === 0 && (
+        {!loading && !error && loans.length === 0 && !sharedLoans.length && (
           <div className="text-center py-16 px-4 rounded-3xl border border-dashed border-border/80 bg-surface/50 space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-accent/10 text-accent flex items-center justify-center mx-auto">
               <HandCoins size={28} />
@@ -220,9 +236,9 @@ export function LoansPage() {
             className={`min-h-11 flex-1 rounded-xl text-sm font-semibold transition-colors ${activeOnly === active ? 'bg-accent/15 text-accent' : 'text-muted'}`}
             onClick={() => setActiveOnly(active)}>{active ? 'Còn nợ' : 'Tất cả'}</button>)}
         </div>}
-        {activeOnly && !loanGroups.length && !loading && !error && <p role="status" className="text-sm text-muted">Không còn dư nợ.</p>}
+        {activeOnly && loans.length > 0 && !loanGroups.length && !loading && !error && <p role="status" className="text-sm text-muted">Không còn dư nợ.</p>}
         {loanGroups.map(group => {
-          const payable = group.loans.filter(item => item.remaining && !group.shared)
+          const payable = privatePortion(group)
           const Person = group.shared ? Users : UserRound
           return <article key={group.key} className="rounded-3xl border border-border bg-surface overflow-hidden">
             <details open>
@@ -231,7 +247,7 @@ export function LoansPage() {
                   <span className="rounded-2xl p-3 bg-accent/15 text-accent"><Person size={22} /></span>
                   <span className="flex-1">
                     <strong className="text-lg block">{group.name}</strong>
-                    <small className="text-muted">{group.loans.length} khoản vay · {group.shared ? 'Chia sẻ' : 'Riêng tư'}</small>
+                    <small className="text-muted">{group.loans.length} khoản vay · {group.shared ? 'Có chia sẻ' : 'Riêng tư'}</small>
                   </span>
                   <ChevronDown size={18} className="mm-chevron" />
                 </span>
@@ -246,6 +262,7 @@ export function LoansPage() {
                       <span className="flex items-center gap-3">
                         <span className="flex-1">
                           <strong className="block text-sm">{loan.loan_purpose || loan.note || 'Khoản vay'}</strong>
+                          <small className="block text-accent">{loan.loan_counterparty_id ? 'Đã chia sẻ' : 'Riêng tư'}{loan.include_in_income && ' · Tính vào thu'}</small>
                           <small className="text-muted">{formatDate(loan.accounting_date)} · {repayments.length} lần trả</small>
                         </span>
                         <ChevronDown className="mm-chevron" size={16} />
@@ -259,6 +276,8 @@ export function LoansPage() {
                     <div className="space-y-3 pt-3">
                       <p className="text-sm">Đã trả vào dư nợ <strong>{formatVnd(paid)}</strong></p>
                       {loan.note && loan.note !== loan.loan_purpose && <p className="text-xs text-muted">{loan.note}</p>}
+                      {!repayments.length ? <Button onClick={() => setCorrection(loan)}>Sửa hoặc xóa khoản vay</Button>
+                        : <p className="text-xs text-muted">Khoản đã trả nợ được giữ nguyên để bảo toàn lịch sử.</p>}
                       {repayments.map(row => <div key={row.id} className="flex flex-wrap justify-between gap-2 items-center text-xs">
                         <span className="inline-flex gap-1 items-center"><ArrowUpRight size={16} />{formatDate(row.accounting_date)}</span>
                         <strong>{formatVnd(row.amount_bigint)}</strong>
@@ -280,23 +299,28 @@ export function LoansPage() {
                 className="flex-1 min-h-11 inline-flex items-center justify-center gap-1 px-3 rounded-xl text-accent text-sm font-semibold">
                 <Plus size={16} />Thêm khoản vay
               </TransactionLink>
-              {payable.length > 1 && <Button type="button" variant="primary" onClick={() => setBatch(group)}>
-                <Layers size={17} />Trả nợ chung · {payable.length} khoản
+              {payable.loans.length > 1 && <Button type="button" variant="primary" onClick={() => setBatch(payable)}>
+                <Layers size={17} />Trả chung khoản riêng · {payable.loans.length} khoản
               </Button>}
             </footer>
           </article>
         })}
 
         {/* Shared Loans Section */}
-        {sharedLoans.length > 0 && (
+        {sharedLoans.some(loan => loan.borrower_user_id === currentUserId && historyIds.has(loan.id)) &&
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={showHistory} onChange={e => setShowHistory(e.target.checked)} />
+            Lịch sử đề nghị trả nợ
+          </label>}
+        {visibleShared.length > 0 && (
           <div className="space-y-4 pt-4 border-t border-border/40">
             <div>
               <span className="text-[11px] font-bold tracking-wider uppercase text-accent">THEO DÕI CÙNG NGƯỜI KẾT NỐI</span>
-              <h2 className="text-lg font-bold text-text">Khoản vay chia sẻ</h2>
+              <h2 id="received-loans" className="scroll-mt-24 text-lg font-bold text-text">Khoản vay chia sẻ</h2>
               <p className="text-xs text-muted">Thông tin ví riêng chỉ bạn xem được.</p>
             </div>
 
-            {sharedLoans.map(loan => {
+            {visibleShared.map(loan => {
               const matchingLoans = rows.filter(row => row.kind === 'borrowed_funds'
                 && row.loan_connection_id === loan.connection_id
                 && row.loan_counterparty_id === loan.counterparty_user_id
@@ -321,7 +345,7 @@ export function LoansPage() {
                       </span>
                       <div>
                         <strong className="text-base font-bold text-text block">{loan.purpose}</strong>
-                        <small className="text-xs text-muted">Vay từ {loan.lender_name} · {formatDate(loan.accounting_date)}</small>
+                        <small className="text-xs text-muted">{currentUserId === loan.counterparty_user_id ? 'Bạn cho vay' : 'Vay từ ' + loan.lender_name} · {formatDate(loan.accounting_date)}</small>
                       </div>
                     </div>
                     <b className="text-lg font-extrabold text-text tabular-nums">{formatVnd(loan.principal_bigint)}</b>

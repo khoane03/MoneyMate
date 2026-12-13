@@ -40,6 +40,7 @@ type Transaction = {
   include_in_income?: boolean | null
   transfer_id?: string | null
   bankOutflow?: boolean
+  projectedIncome?: boolean
   evidence_url?: string | null
 }
 type LoanLedgerRow = Pick<Transaction, 'id' | 'kind' | 'amount_bigint' | 'accounting_date' | 'note'> & {
@@ -293,7 +294,7 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
       setError('Không tải được dữ liệu. Kiểm tra kết nối và thử lại.')
     } else {
       const transactionRows = (tx.data ?? []) as Transaction[]
-      const attachable = transactionRows.filter(row => !row.bankOutflow)
+      const attachable = transactionRows.filter(row => !row.bankOutflow && !row.projectedIncome)
       for (let i = 0; i < attachable.length; i += 50) {
         const batch = attachable.slice(i, i + 50)
         const evidence = await client.from('transaction_evidence').select('transaction_id,storage_path').in('transaction_id', batch.map(row => row.id))
@@ -857,7 +858,7 @@ export function TransactionsPage({ composerOnly = false, onClose, onSaved }: { c
                     {neutral ? '' : isPositive ? '+' : '−'}
                     {formatVnd(row.amount_bigint)}
                   </b>
-                  {!row.bankOutflow && <Button
+                  {!row.bankOutflow && ['income','expense'].includes(row.kind) && <Button
                     type="button"
                     variant="secondary"
                     className="!min-h-[36px] !px-3 !py-1 !text-xs"
