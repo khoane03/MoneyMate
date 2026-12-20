@@ -29,7 +29,7 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY: ${{ vars.IOS_SUPABASE_PUBLISHABLE_KEY }}
         run: bash .github/scripts/build-unsigned-ios.sh "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP"
 
-      - name: Publish GitHub prerelease
+      - name: Publish GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,10 +46,10 @@ jobs:
               echo "::error::Existing published release is missing the IPA. Use a new tag."
               exit 1
             fi
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
           else
             gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/$asset" \
-              --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
               --title "MoneyMate iOS ${GITHUB_REF_NAME#ios-unsigned-v} (chưa ký)" \
               --notes "IPA cho iPhone chạy iOS 26 trở lên. Cần ký phát triển trên máy cá nhân trước khi cài."
           fi
