@@ -56,4 +56,4 @@ ditto "$app" "$work_dir/package/Payload/MoneyMate.app"
 ditto -c -k --norsrc "$work_dir/package" "$work_dir/MoneyMate.ipa"
 unzip -tq "$work_dir/MoneyMate.ipa"
 unzip -p "$work_dir/MoneyMate.ipa" Payload/MoneyMate.app/Info.plist >/dev/null
-mv "$work_dir/MoneyMate.ipa" "$output_dir/MoneyMate-$tag.ipa"
+mv "$work_dir/MoneyMate.ipa" "$output_dir/MoneyMate.ipa"

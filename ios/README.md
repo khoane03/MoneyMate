@@ -38,7 +38,7 @@ Giữ bản Ad Hoc ở trạng thái nháp vì provisioning profile trong IPA ch
 
 ## Tạo IPA chưa ký bằng GitHub Actions
 
-Workflow [Release unsigned iOS IPA](../.github/workflows/release-ios-unsigned.yml) dùng hai biến Supabase ở phần trên và chạy khi đẩy tag như `ios-unsigned-v0.1.0`. GitHub Releases đính kèm tệp `MoneyMate-ios-unsigned-v0.1.0.ipa` vào bản prerelease. Để cài trên iPhone iOS 26 trở lên, ký phát triển IPA trên máy cá nhân bằng AltStore Classic và AltServer. Nếu cài trực tiếp từ mã nguồn, Xcode hỗ trợ chạy app với Apple ID miễn phí qua Personal Team.
+Workflow [Release unsigned iOS IPA](../.github/workflows/release-ios-unsigned.yml) dùng hai biến Supabase ở phần trên và chạy khi đẩy tag như `ios-unsigned-v0.1.0`. Tải trực tiếp `MoneyMate.ipa` từ mục **Assets** của bản prerelease trên GitHub Releases. Để cài trên iPhone iOS 26 trở lên, ký phát triển IPA trên máy cá nhân bằng AltStore Classic và AltServer. Nếu cài trực tiếp từ mã nguồn, Xcode hỗ trợ chạy app với Apple ID miễn phí qua Personal Team.
 
 ## Kiểm tra
 
