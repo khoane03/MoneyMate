@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig. Use the staging project and its public key.
+// The empty expansion prevents xcconfig from treating // as a comment.
+MONEYMATE_SUPABASE_URL = https:/$()/your-staging-project.supabase.co
+MONEYMATE_SUPABASE_PUBLISHABLE_KEY = sb_publishable_replace_me
+// Enable once com.moneymate.ios://auth/callback is allow-listed in staging Auth.
+MONEYMATE_NATIVE_EMAIL_LINKS = NO

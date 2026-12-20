@@ -3,6 +3,9 @@ node_modules/
 AGENTS.md
 design-system/
 scripts/
+!/.github/scripts/
+/.github/scripts/*
+!/.github/scripts/build-unsigned-ios.sh
 dist/
 coverage/
 playwright-report/
@@ -27,6 +30,15 @@ pnpm-debug.log*
 supabase/.temp/
 supabase/.branches/
 
-/ios/
+/ios/*
+!/ios/.gitignore
+!/ios/README.md
+!/ios/MoneyMate/
+!/ios/MoneyMateTests/
+!/ios/MoneyMate.xcodeproj/
+!/ios/Config/
+/ios/Config/*
+!/ios/Config/App.xcconfig
+!/ios/Config/Local.example.xcconfig
 /playwright-report/
 /test-results/

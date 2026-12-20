@@ -2,6 +2,8 @@
 
 MoneyMate là ứng dụng quản lý tài chính cá nhân và chi tiêu nhóm, xây dựng theo hướng ưu tiên tiếng Việt, VND và thiết bị di động. Ứng dụng chạy dưới dạng Progressive Web App (PWA), có thể cài trên trình duyệt được hỗ trợ.
 
+Bản [MoneyMate native cho iPhone](ios/README.md) đang được triển khai bằng SwiftUI trên iOS 26 trở lên với Liquid Glass của hệ thống và backend Supabase dùng chung với web.
+
 ## Công nghệ
 
 - **Giao diện:** React 19, TypeScript strict, Vite, React Router, Tailwind CSS, Lucide.
